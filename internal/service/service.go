@@ -32,8 +32,9 @@ var (
 )
 
 type Service struct {
-	Store *pgxpool.Pool
-	Core  *core.Client
+	WarningStart time.Time
+	Store        *pgxpool.Pool
+	Core         *core.Client
 	// TitleRatePerMinute caps title messages per sender (0 = the default).
 	TitleRatePerMinute int
 

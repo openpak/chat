@@ -39,7 +39,7 @@ func DB(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
-	for _, ddl := range []string{schema, titleSchema} {
+	for _, ddl := range []string{schema, titleSchema, communitySchema} {
 		if _, err := pool.Exec(ctx, ddl); err != nil {
 			pool.Close()
 			return nil, err
@@ -209,6 +209,9 @@ func DeleteForAccount(ctx context.Context, pool *pgxpool.Pool, account string) (
 	}
 	ttag, err := tx.Exec(ctx, `DELETE FROM title_messages WHERE from_account = $1 OR to_account = $1`, account)
 	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM community_members WHERE account=$1`, account); err != nil {
 		return 0, 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {

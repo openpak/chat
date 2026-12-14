@@ -24,3 +24,35 @@ Send `SIGTERM` or `SIGINT` and allow at least 10 seconds before a forced stop.
 The process drains the HTTP, gRPC and metrics listeners for up to six seconds.
 Connections still open at the deadline are closed. A normal stop exits with
 status zero. Check the logs for interrupted requests before retrying a write.
+
+## Community pilot
+
+Use an isolated test database and synthetic messages. The additive schema is
+installed at boot. Start the compatible Pakka build with its moderation monitor
+enabled and an explicit ingest key. Set CHAT_PAKKA_URL to the private Pakka
+origin without a trailing slash and CHAT_PAKKA_KEY to that key. Keep it
+distinct from the website's internal key. Omit either value to disable Community
+and its worker. Do not mix pilot and non-pilot replicas.
+
+Membership is explicit. Provision test UUIDs in community_members(account, roles).
+The default role array is empty. Provision the first admin out of band with
+the admin role. Only enrolled accounts can access channels. The website also
+checks eligibility on each request. Use the website to grant developer, tester,
+moderator, publisher or custom roles to other members. Access changes take
+effect on the next request. The admin role sees every channel.
+
+Before a test, verify a synthetic post produces a completed assessment, and an
+unavailable monitor leaves work pending. Check the count and age of unscreened,
+nonremoved community_posts. A failed claim retries after two minutes. Flags
+are visible to authorised staff in the original channel. Use the human review
+path for moderation. A moderator may remove a post or dismiss a report. Automatic
+sanctions, public pilot retention policy and production rollout are pending.
+Disable the pilot and destroy the test database at the end of the exercise.
+
+For isolated policy simulation set CHAT_WARNING_START to an RFC3339 instant.
+Messages predating it never trigger automatic warnings. Leave it empty for
+review-only operation. Verify private delivery, the 14-day warning window,
+timed restrictions, appeals and reversals with synthetic accounts. Set
+CHAT_POLICY_TEST_DATABASE_URL to a second disposable PostgreSQL database when
+running the policy tests. Do not enable live enforcement before approval of
+the multilingual notice, independent appeal coverage and retention rules.

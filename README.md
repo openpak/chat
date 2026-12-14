@@ -48,3 +48,11 @@ Use `example.env` and a throwaway local PostgreSQL for local runs; never connect
 ## Licence
 
 AGPL-3.0-only. See [LICENSE](LICENSE).
+
+## Community pilot
+
+Community adds channel posts, private role audiences, moderation reports and
+capacity-limited rooms alongside friend messages. It is disabled without the
+Pakka settings. See [the protocol](docs/protocol.md#community-pilot) and
+[isolated deployment](docs/deploy.md#community-pilot). The console protocols
+and direct-message friendship checks are unchanged.

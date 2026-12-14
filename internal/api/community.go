@@ -1,0 +1,33 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"openpak/chat/internal/service"
+)
+
+func (s *Server) community(w http.ResponseWriter, r *http.Request) {
+	if !s.CommunityEnabled {
+		http.NotFound(w, r)
+		return
+	}
+	var c service.Command
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&c) != nil {
+		jsonOut(w, 400, map[string]string{"error": "invalid command"})
+		return
+	}
+	v, err := s.Svc.Community(r.Context(), r.PathValue("account"), c)
+	if errors.Is(err, service.ErrCommunity) {
+		jsonOut(w, 403, map[string]string{"error": "action unavailable"})
+		return
+	}
+	if err != nil {
+		jsonOut(w, 503, map[string]string{"error": "community unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonOut(w, 200, v)
+}

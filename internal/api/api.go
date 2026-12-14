@@ -23,8 +23,9 @@ import (
 )
 
 type Server struct {
-	Svc *service.Service
-	Key string
+	CommunityEnabled bool
+	Svc              *service.Service
+	Key              string
 }
 
 func (s *Server) Register(mux *http.ServeMux) {
@@ -34,6 +35,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("POST /internal/accounts/{account}/messages/{peer}", s.send)
 	a("GET /internal/messages/{id}", s.message)
 	a("DELETE /internal/accounts/{account}/messages", s.eraseAccount)
+	a("POST /internal/accounts/{account}/community", s.community)
 	s.registerTitle(a)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 }

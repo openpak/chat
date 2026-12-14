@@ -86,3 +86,40 @@ Rules:
 Store: table `title_messages` (`id, title, network, from_account, to_account, to_room, subject,
 body bytea, body_kind, sender_name, flags, parent_id, dedup_key, sent_at, expires_at`), created at
 start-up next to `messages`.
+
+## Community pilot
+
+POST /internal/accounts/{account}/community uses the existing internal key.
+The website supplies the account from the session or bearer. Each command
+returns the member's visible channels, roles and a snapshot of the selected
+channel. An empty object selects updates. Unknown fields fail closed.
+
+- list, mute, unmute, read (post cursor) and read_all manage channel state.
+- send takes channel, body (up to 4000 bytes), nonce (8–100 bytes, stable
+  across retries), optional reply post ID and optional capacity (2–64).
+  The sender occupies one room slot. Rooms expire after two hours or when
+  the host leaves. Posts by the viewer carry the own flag. Blocked authors
+  do not generate unread badges.
+- join, leave, like, unlike, report and remove take channel and post.
+  Members can remove their own posts. Staff with channel access can also pin,
+  unpin, dismiss reports and remove other posts.
+- grant and revoke take target and role. create_private, allow_role and
+  deny_role take channel and role. Only admins manage access. Removing the
+  last private audience is refused. Giving someone a role grants access to
+  earlier visible history. Restricted members cannot post or join.
+- The worker sends posts to Pakka's dedicated Community endpoint. Review
+  state is stored in chat. It never uses the Discord case notification path.
+
+Polling returns up to 50 posts with priority for pins. Use a disposable
+database for CHAT_TEST_DATABASE_URL. Tests reset the schema's message tables.
+
+Moderators can request queue for a visible channel to list unresolved
+reports and Pakka flags, urgent first. Reports remain scoped to channel
+membership. The review queue does not include player-to-player DMs.
+
+The notices list belongs to the current account. The appeals list belongs
+to eligible reviewers of the selected channel. Submit appeal with the
+original post ID. A different moderator with channel access can reverse
+or uphold the warning. The inbox entry and temporary restriction commit
+together. Reversals replay history and cannot increase an active restriction.
+These actions never change game access or account status.
