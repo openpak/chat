@@ -2,6 +2,10 @@
 
 `git log` stays the source of truth; this file is the readable summary.
 
+## v0.3.2 — 2026-12-14
+
+- Drain the HTTP, gRPC and metrics listeners on SIGTERM and SIGINT with a six-second deadline.
+
 ## v0.3.0 — 2026-11-05
 
 - Title messages (gap M1-M5, card openpak/prds#138): `SendTitleMessage`, `ListTitleMessages`,

@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
@@ -34,13 +36,14 @@ func env(k, def string) string {
 }
 
 func main() {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	pool, err := store.DB(ctx, env("CHAT_DATABASE_URL", "postgres://postgres:test@127.0.0.1:54329/chat?sslmode=disable"))
 	if err != nil {
 		log.Fatalf("chat: database: %v", err)
 	}
-	defer pool.Close()
+	defer closeStore(pool.Close)
 
 	coreClient, err := core.Dial(env("CHAT_CORE_ADDRESS", "127.0.0.1:20001"), os.Getenv("CHAT_CORE_INTERNAL_KEY"))
 	if err != nil {
@@ -60,12 +63,6 @@ func main() {
 	(&api.Server{Svc: svc, Key: internalKey}).Register(mux)
 	httpAddr := env("CHAT_HTTP_ADDR", "127.0.0.1:20130")
 	httpSrv := &http.Server{Addr: httpAddr, Handler: httplog.Middleware(mux)}
-	go func() {
-		log.Printf("chat: http on %s", httpAddr)
-		log.Fatal(httpSrv.ListenAndServe())
-	}()
-
-	// gRPC: the console-side adapters' surface.
 	grpcAddr := env("CHAT_GRPC_ADDR", "127.0.0.1:20131")
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
@@ -73,19 +70,22 @@ func main() {
 	}
 	gs := grpc.NewServer(grpc.ChainUnaryInterceptor(grpclog.Unary))
 	chatv1.RegisterChatServer(gs, grpcapi.New(svc, internalKey))
-	go func() {
-		log.Printf("chat: grpc on %s", grpcAddr)
-		log.Fatal(gs.Serve(lis))
-	}()
-
 	// Metrics: this deployment has none beyond the process itself yet; keep
 	// the port claimed so the block stays 20130..20139.
 	metricsAddr := env("CHAT_METRICS_ADDR", "127.0.0.1:20132")
-	go func() {
-		m := http.NewServeMux()
-		m.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-		log.Fatal(http.ListenAndServe(metricsAddr, m))
-	}()
-
-	select {} // serve until killed
+	m := http.NewServeMux()
+	m.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	metrics := &http.Server{Addr: metricsAddr, Handler: m, ReadHeaderTimeout: 5 * time.Second}
+	log.Printf("listening: http=%s grpc=%s metrics=%s", httpAddr, grpcAddr, metricsAddr)
+	errs := make(chan error, 3)
+	go func() { errs <- httpSrv.ListenAndServe() }()
+	go func() { errs <- gs.Serve(lis) }()
+	go func() { errs <- metrics.ListenAndServe() }()
+	select {
+	case err := <-errs:
+		log.Fatalf("listener stopped: %v", err)
+	case <-ctx.Done():
+	}
+	stop()
+	drain(6*time.Second, gs, httpSrv, metrics)
 }
