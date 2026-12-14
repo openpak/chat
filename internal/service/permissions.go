@@ -150,3 +150,33 @@ func previewAccess(ctx context.Context, tx pgx.Tx, c Command, rules []rule, paus
 	}
 	return &ch, nil
 }
+
+// A developer may read service summaries, never the private channel's posts.
+// Moderation results are restricted again for each source channel.
+func activityAccess(channels []Channel, roles []string, restricted bool) (scopes, managed []string) {
+	if restricted {
+		return nil, nil
+	}
+	for _, ch := range channels {
+		if !ch.History || !ch.Private {
+			continue
+		}
+		if ch.Name == "logs" && ch.Manage {
+			if slices.Contains(roles, "admin") {
+				scopes = append(scopes, "admin")
+			}
+			if slices.Contains(roles, "moderator") || slices.Contains(roles, "admin") {
+				scopes = append(scopes, "moderation")
+				for _, source := range channels {
+					if source.Manage && source.History {
+						managed = append(managed, source.Name)
+					}
+				}
+			}
+		}
+		if ch.Name == "development" && slices.Contains(roles, "developer") {
+			scopes = append(scopes, "services")
+		}
+	}
+	return
+}

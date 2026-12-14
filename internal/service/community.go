@@ -33,19 +33,24 @@ type Command struct {
 	Capacity   int    `json:"capacity"`
 }
 type Channel struct {
-	Category  string `json:"category"`
-	History   bool   `json:"history"`
-	Manage    bool   `json:"manage"`
-	React     bool   `json:"react"`
-	Following bool   `json:"following"`
-	Slow      int    `json:"slow"`
-	Pending   int    `json:"pending,omitempty"`
-	Reports   int    `json:"reports,omitempty"`
-	Name      string `json:"name"`
-	Private   bool   `json:"private"`
-	Write     bool   `json:"write"`
-	Unread    bool   `json:"unread"`
-	Muted     bool   `json:"muted"`
+	NotificationGroup string `json:"notification_group"`
+	ChannelMuted      bool   `json:"channel_muted"`
+	CategoryMuted     bool   `json:"category_muted"`
+	AppMuted          bool   `json:"app_muted"`
+	Activity          bool   `json:"activity,omitempty"`
+	Category          string `json:"category"`
+	History           bool   `json:"history"`
+	Manage            bool   `json:"manage"`
+	React             bool   `json:"react"`
+	Following         bool   `json:"following"`
+	Slow              int    `json:"slow"`
+	Pending           int    `json:"pending,omitempty"`
+	Reports           int    `json:"reports,omitempty"`
+	Name              string `json:"name"`
+	Private           bool   `json:"private"`
+	Write             bool   `json:"write"`
+	Unread            bool   `json:"unread"`
+	Muted             bool   `json:"muted"`
 }
 type Post struct {
 	Filename string     `json:"filename,omitempty"`
@@ -73,7 +78,14 @@ type Announcement struct {
 	Title    string `json:"title"`
 	Body     string `json:"body"`
 }
+type ActivityEntry struct {
+	At      time.Time `json:"at"`
+	Channel string    `json:"channel"`
+	Action  string    `json:"action"`
+}
 type Snapshot struct {
+	Activity      []ActivityEntry       `json:"activity,omitempty"`
+	Scopes        []string              `json:"activity_scopes,omitempty"`
 	Lobbies       []Lobby               `json:"lobbies,omitempty"`
 	Previews      map[int64]PostPreview `json:"previews,omitempty"`
 	Filename      string                `json:"filename,omitempty"`
@@ -117,7 +129,8 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	defer tx.Rollback(ctx)
 	var restricted bool
-	err = tx.QueryRow(ctx, `SELECT roles,coalesce(restricted_until>now(),false) FROM community_members WHERE account=$1 FOR UPDATE`, id).Scan(&v.Roles, &restricted)
+	var mutes []string
+	err = tx.QueryRow(ctx, `SELECT roles,muted_scopes,coalesce(restricted_until>now(),false) FROM community_members WHERE account=$1 FOR UPDATE`, id).Scan(&v.Roles, &mutes, &restricted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, ErrCommunity
 	}
@@ -219,6 +232,62 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		if ch.History {
 			visible = append(visible, ch.Name)
 		}
+	}
+	// The developer shortcut grants no history, posting or management rights.
+	scopes, managed := activityAccess(v.Channels, v.Roles, restricted)
+	if c.Action == "activity" {
+		if len(scopes) == 0 || c.Channel != "logs" {
+			return Snapshot{}, ErrCommunity
+		}
+		out := Snapshot{Scopes: scopes}
+		if len(managed) > 0 {
+			records, e := tx.Query(ctx, `SELECT created,channel,split_part(action,':',1) FROM community_audit
+    WHERE channel=ANY($1) AND split_part(action,':',1) IN ('remove','dismiss','pin','unpin','warn','restrict','restore','uphold','reverse','slow','channel','category','allow_role','deny_role')
+    ORDER BY id DESC LIMIT 100`, managed)
+			if e != nil {
+				return Snapshot{}, e
+			}
+			out.Activity, e = pgx.CollectRows(records, pgx.RowToStructByPos[ActivityEntry])
+			if e != nil {
+				return Snapshot{}, e
+			}
+		}
+		return out, nil
+	}
+	if len(scopes) > 0 {
+		if i, ok := index["logs"]; ok {
+			v.Channels[i].Activity = true
+		} else {
+			v.Channels = append(v.Channels, Channel{Name: "logs", Category: "staff", Private: true, Activity: true})
+			if c.Channel == "logs" && !slices.Contains([]string{"", "list", "mute", "unmute", "read_all"}, c.Action) {
+				return Snapshot{}, ErrCommunity
+			}
+		}
+	}
+	if (c.Action == "mute" || c.Action == "unmute") && c.Scope != "" && c.Scope != "channel" {
+		target := c.Channel
+		if c.Target != "" {
+			target = c.Target
+		}
+		i := slices.IndexFunc(v.Channels, func(ch Channel) bool { return ch.Name == target })
+		if i < 0 || !slices.Contains([]string{"category", "app"}, c.Scope) {
+			return Snapshot{}, ErrCommunity
+		}
+		key := "app"
+		if c.Scope == "category" {
+			key = "group:" + notificationGroup(v.Channels[i])
+		}
+		mutes = slices.DeleteFunc(mutes, func(s string) bool { return s == key })
+		if c.Action == "mute" {
+			mutes = append(mutes, key)
+		}
+		if _, err = tx.Exec(ctx, `UPDATE community_members SET muted_scopes=$2 WHERE account=$1`, id, mutes); err != nil {
+			return Snapshot{}, err
+		}
+		c.Action = "list"
+	}
+	for i := range v.Channels {
+		setMutes(&v.Channels[i], mutes)
 	}
 	pending := make([][]string, len(v.Channels))
 	rows, err = tx.Query(ctx, `SELECT p.channel,
@@ -489,9 +558,10 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 			ch.Unread = false
 			return nil
 		}
-		ch.Muted = c.Action == "mute"
+		ch.ChannelMuted = c.Action == "mute"
+		ch.Muted = ch.ChannelMuted || ch.CategoryMuted || ch.AppMuted
 		_, err := tx.Exec(ctx, `INSERT INTO community_reads(account,channel,cursor,muted) VALUES($1,$2,0,$3)
-    ON CONFLICT(account,channel) DO UPDATE SET muted=excluded.muted`, id, c.Channel, ch.Muted)
+    ON CONFLICT(account,channel) DO UPDATE SET muted=excluded.muted`, id, c.Channel, ch.ChannelMuted)
 		return err
 	case "send":
 		c.Body = strings.TrimSpace(c.Body)
@@ -591,4 +661,41 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 		_, err = tx.Exec(ctx, `INSERT INTO community_attendees VALUES($1,$2) ON CONFLICT DO NOTHING`, c.Post, id)
 	}
 	return err
+}
+
+func notificationGroup(ch Channel) string {
+	if ch.Name == "updates" {
+		return "Shortcuts"
+	}
+	switch ch.Category {
+	case "start":
+		return "Shortcuts"
+	case "platforms":
+		return "Platforms"
+	case "staff":
+		return "Staff"
+	case "support", "community":
+		switch ch.Name {
+		case "development", "bugs", "suggestions":
+			return "Development"
+		case "mario-kart", "splatoon", "openmaker", "minecraft":
+			return "Games"
+		case "help", "ayuda", "ajuda":
+			return "Troubleshooting"
+		case "staff":
+			return "Staff"
+		}
+		if ch.Category == "support" {
+			return "Troubleshooting"
+		}
+		return "Community"
+	}
+	return ch.Category
+}
+func setMutes(ch *Channel, mutes []string) {
+	ch.NotificationGroup = notificationGroup(*ch)
+	ch.ChannelMuted = ch.Muted
+	ch.CategoryMuted = slices.Contains(mutes, "group:"+ch.NotificationGroup)
+	ch.AppMuted = slices.Contains(mutes, "app")
+	ch.Muted = ch.ChannelMuted || ch.CategoryMuted || ch.AppMuted
 }

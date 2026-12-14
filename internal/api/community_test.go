@@ -35,6 +35,31 @@ func TestCommunity(t *testing.T) {
 		return v
 	}
 	call(a, service.Command{Channel: "development"}, false)
+	call(b, service.Command{Action: "activity", Channel: "logs"}, true)
+	dev := call(a, service.Command{Action: "activity", Channel: "logs"}, false)
+	if len(dev.Scopes) != 1 || dev.Scopes[0] != "services" {
+		t.Fatal(dev.Scopes)
+	}
+	call(a, service.Command{Action: "send", Channel: "logs", Body: "private"}, true)
+	call(b, service.Command{Action: "mute", Channel: "english"}, false)
+	call(b, service.Command{Action: "mute", Scope: "category", Channel: "english"}, false)
+	call(b, service.Command{Action: "mute", Scope: "app", Channel: "english"}, false)
+	vMute := call(b, service.Command{Action: "unmute", Scope: "app", Channel: "english"}, false)
+	for _, ch := range vMute.Channels {
+		if ch.Name == "deutsch" && (!ch.CategoryMuted || !ch.Muted || ch.ChannelMuted) {
+			t.Fatal(ch)
+		}
+		if (ch.Name == "help" || ch.Name == "updates") && ch.Muted {
+			t.Fatal(ch)
+		}
+	}
+	vMute = call(b, service.Command{Action: "unmute", Scope: "category", Channel: "english"}, false)
+	for _, ch := range vMute.Channels {
+		if ch.Muted != (ch.Name == "english") {
+			t.Fatal(ch)
+		}
+	}
+	call(b, service.Command{Action: "unmute", Channel: "english"}, false)
 	call(b, service.Command{Channel: "development"}, true)
 	call(a, service.Command{Channel: "staff"}, true)
 	call(c, service.Command{Channel: "staff"}, false)
