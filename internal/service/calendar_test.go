@@ -79,6 +79,10 @@ func TestEventRoomAndReminder(t *testing.T) {
 	if err != nil || len(v.Posts) != 1 || v.Posts[0].Expires == nil || v.Posts[0].Expires.Sub(event.End).Abs() > time.Millisecond {
 		t.Fatal(v, err)
 	}
+	directory, e := s.Community(ctx, id, Command{Action: "lobbies"})
+	if e != nil || len(directory.Lobbies) != 1 || directory.Lobbies[0].Members[0] != id || !directory.Lobbies[0].Joined {
+		t.Fatal("public roster", e)
+	}
 	s.Schedule.latest.Store(&Calendar{Checked: now})
 	if _, err = s.Community(ctx, id, Command{Action: "join", Channel: "splatoon", Post: v.Posts[0].ID}); err != ErrCommunity {
 		t.Fatal("cancelled room")

@@ -74,20 +74,22 @@ type Announcement struct {
 	Body     string `json:"body"`
 }
 type Snapshot struct {
-	Filename      string         `json:"filename,omitempty"`
-	Attachment    []byte         `json:"attachment,omitempty"`
-	Announcements []Announcement `json:"announcements,omitempty"`
-	Events        []Event        `json:"events,omitempty"`
-	Offline       []string       `json:"offline,omitempty"`
-	Preview       *Channel       `json:"preview,omitempty"`
-	Audit         []change       `json:"audit,omitempty"`
-	Older         int64          `json:"older,omitempty"`
-	Notices       []Notice       `json:"notices,omitempty"`
-	Appeals       []Notice       `json:"appeals,omitempty"`
-	Channels      []Channel      `json:"channels"`
-	Posts         []Post         `json:"posts"`
-	Roles         []string       `json:"roles"`
-	Channel       string         `json:"channel"`
+	Lobbies       []Lobby               `json:"lobbies,omitempty"`
+	Previews      map[int64]PostPreview `json:"previews,omitempty"`
+	Filename      string                `json:"filename,omitempty"`
+	Attachment    []byte                `json:"attachment,omitempty"`
+	Announcements []Announcement        `json:"announcements,omitempty"`
+	Events        []Event               `json:"events,omitempty"`
+	Offline       []string              `json:"offline,omitempty"`
+	Preview       *Channel              `json:"preview,omitempty"`
+	Audit         []change              `json:"audit,omitempty"`
+	Older         int64                 `json:"older,omitempty"`
+	Notices       []Notice              `json:"notices,omitempty"`
+	Appeals       []Notice              `json:"appeals,omitempty"`
+	Channels      []Channel             `json:"channels"`
+	Posts         []Post                `json:"posts"`
+	Roles         []string              `json:"roles"`
+	Channel       string                `json:"channel"`
 }
 
 var customRole = regexp.MustCompile("^[a-z][a-z0-9-]{1,28}$")
@@ -281,6 +283,12 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	if err = s.calendar(ctx, tx, id, &c, &v); err != nil {
 		return v, err
 	}
+	if c.Action == "lobbies" {
+		if err = s.loadLobbies(ctx, tx, id, &v, blocked); err != nil {
+			return Snapshot{}, err
+		}
+		return v, tx.Commit(ctx)
+	}
 	if !ch.History && !slices.Contains([]string{"", "list", "read_all", "mute", "unmute", "follow", "unfollow", "appeal"}, c.Action) {
 		return v, ErrCommunity
 	}
@@ -391,6 +399,12 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		}
 		return Snapshot{Attachment: v.Attachment, Filename: v.Filename}, tx.Commit(ctx)
 	}
+	if ref := referenceID(c.Body); c.Action == "send" && ref != 0 {
+		sources, e := s.previews(ctx, tx, id, v.Channels, blocked, []int64{ref})
+		if e != nil || sources[ref].ID == 0 {
+			return Snapshot{}, ErrCommunity
+		}
+	}
 	if err = apply(ctx, tx, id, c, ch, mod); err != nil {
 		return v, err
 	}
@@ -443,6 +457,16 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	if !queue {
 		slices.Reverse(v.Posts)
+		var ids []int64
+		for _, p := range v.Posts {
+			if ref := referenceID(p.Body); ref > 0 {
+				ids = append(ids, ref)
+			}
+		}
+		v.Previews, err = s.previews(ctx, tx, id, v.Channels, blocked, ids)
+		if err != nil {
+			return Snapshot{}, err
+		}
 	}
 	return v, tx.Commit(ctx)
 }

@@ -75,3 +75,7 @@ The Staff group adds tickets, alerts, logs and moderation for moderators and adm
 
 The Community calendar combines rotation and tournament feeds with
 Pakka's read-only special event schedule. See [event setup](docs/deploy.md#community-event-feeds).
+
+### Community links and lobbies
+
+A final line of `openpak://post/<id>` links a message to another regular post. The server validates the source on send and returns reader-specific `previews` keyed by original ID. Missing previews are unavailable. Never cache or quote the excerpt into the destination. The `lobbies` action lists the latest 100 active public Community groups with current membership and capacity. Private channels, expired events and blocked identities are excluded.
