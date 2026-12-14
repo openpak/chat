@@ -51,4 +51,29 @@ CREATE TABLE IF NOT EXISTS community_audit (
  id bigserial PRIMARY KEY, actor uuid REFERENCES community_members ON DELETE SET NULL,
  action text NOT NULL, subject uuid REFERENCES community_members ON DELETE SET NULL,
  post bigint, channel text, created timestamptz NOT NULL DEFAULT now());
+ALTER TABLE community_channels ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'community';
+ALTER TABLE community_channels ADD COLUMN IF NOT EXISTS slow_seconds integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS community_rules (
+ scope text NOT NULL, location text NOT NULL, role text NOT NULL DEFAULT '',
+ member uuid REFERENCES community_members ON DELETE CASCADE,
+ capability text NOT NULL, allowed boolean NOT NULL,
+ CHECK ((member IS NULL) <> (role='')));
+CREATE UNIQUE INDEX IF NOT EXISTS community_rules_key ON community_rules
+ (scope,location,role,member,capability) NULLS NOT DISTINCT;
+CREATE TABLE IF NOT EXISTS community_follows (
+ account uuid REFERENCES community_members ON DELETE CASCADE,
+ channel text REFERENCES community_channels ON DELETE CASCADE,PRIMARY KEY(account,channel));
+CREATE INDEX IF NOT EXISTS community_author_time ON community_posts(author,created DESC);
+INSERT INTO community_channels(slug,category,readonly) VALUES
+ ('rules','start',true),('welcome','start',true),('status','start',true),
+ ('help','support',false),('bugs','support',false),('suggestions','support',false),
+ ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),
+ ('wii','platforms',false),('ds','platforms',false) ON CONFLICT DO NOTHING;
+ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS event text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS community_reminders(
+ account uuid REFERENCES community_members ON DELETE CASCADE,
+ event text NOT NULL, expires timestamptz NOT NULL,PRIMARY KEY(account,event));
+CREATE TABLE IF NOT EXISTS community_announcements(
+ key text PRIMARY KEY,revision integer NOT NULL,title text NOT NULL,body text NOT NULL,
+ updated timestamptz NOT NULL DEFAULT now());
 `

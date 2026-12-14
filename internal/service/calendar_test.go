@@ -1,0 +1,86 @@
+package service
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"openpak/chat/internal/store"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestGameCalendar(t *testing.T) {
+	now := time.Now().UTC()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-Internal-Key") != "" {
+			t.Error("unexpected credentials")
+		}
+		switch r.URL.Path {
+		case "/api/v1/tournaments":
+			if r.URL.Query().Get("official") != "true" {
+				t.Error("unfiltered cups")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{
+				map[string]any{"id": 42, "official": true, "start": start, "end": end, "name": "Cup", "community_code": "1234"},
+				map[string]any{"id": 12, "official": false, "start": start, "end": end, "community_code": "private"},
+			}})
+		case "/api/v1/schedule.json":
+			json.NewEncoder(w).Encode(map[string]any{"game": "s3", "vs": []any{map[string]any{"start": start, "end": end, "modes": []any{map[string]any{"kind": "regular", "rule_name": "turf_war", "stages": []int{1, 2}}}}}})
+		default:
+			w.WriteHeader(503)
+		}
+	}))
+	defer source.Close()
+	sources := []gameSource{{"Wii U", source.URL}, {"Switch", source.URL}, {"Splatoon 3", source.URL}, {"Down", source.URL + "/down"}}
+	c := collectGames(t.Context(), sources, now)
+	if len(c.Events) != 3 || len(c.Offline) != 1 || c.Events[0].ID == c.Events[1].ID || c.Events[0].Code != "1234" || c.Events[2].Channel != "splatoon" {
+		t.Fatal(c)
+	}
+	c = collectGames(t.Context(), sources, now.Add(2*time.Hour))
+	if len(c.Events) != 2 || c.Events[0].Code != "" {
+		t.Fatal("expired codes or rotation")
+	}
+}
+
+func TestEventRoomAndReminder(t *testing.T) {
+	url := os.Getenv("CHAT_POLICY_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("no isolated policy DB")
+	}
+	ctx := t.Context()
+	pool, err := store.DB(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	const id = "44444444-4444-4444-4444-444444444444"
+	if _, err = pool.Exec(ctx, `INSERT INTO community_members(account) VALUES($1) ON CONFLICT DO NOTHING`, id); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(ctx, `DELETE FROM community_members WHERE account=$1`, id)
+	s := Service{Store: pool}
+	now := time.Now().UTC()
+	event := Event{ID: "event-one", Channel: "splatoon", Start: now.Add(-time.Hour), End: now.Add(time.Minute)}
+	s.Schedule.latest.Store(&Calendar{Checked: now, Events: []Event{event}})
+	for i := 0; i < 2; i++ {
+		v, e := s.Community(ctx, id, Command{Action: "remind", Event: event.ID})
+		if e != nil || len(v.Events) != 1 || !v.Events[0].Remind {
+			t.Fatal(v, e)
+		}
+	}
+	send := Command{Action: "send", Body: "Group", Nonce: "group-test", Capacity: 4, Channel: "english", Event: event.ID}
+	if _, err = s.Community(ctx, id, send); err != ErrCommunity {
+		t.Fatal("wrong channel")
+	}
+	send.Channel = "splatoon"
+	v, err := s.Community(ctx, id, send)
+	if err != nil || len(v.Posts) != 1 || v.Posts[0].Expires == nil || v.Posts[0].Expires.Sub(event.End).Abs() > time.Millisecond {
+		t.Fatal(v, err)
+	}
+	s.Schedule.latest.Store(&Calendar{Checked: now})
+	if _, err = s.Community(ctx, id, Command{Action: "join", Channel: "splatoon", Post: v.Posts[0].ID}); err != ErrCommunity {
+		t.Fatal("cancelled room")
+	}
+}

@@ -32,6 +32,7 @@ var (
 )
 
 type Service struct {
+	Schedule        Schedule
 	CommunityPaused bool
 	WarningStart    time.Time
 	Store           *pgxpool.Pool

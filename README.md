@@ -56,3 +56,9 @@ capacity-limited rooms alongside friend messages. It is disabled without the
 Pakka settings. See [the protocol](docs/protocol.md#community-pilot) and
 [isolated deployment](docs/deploy.md#community-pilot). The console protocols
 and direct-message friendship checks are unchanged.
+
+Community pilot access rules require PostgreSQL 15 or newer. See
+[protocol](docs/protocol.md) for rule precedence, history and moderation.
+
+Pakka Updates accepts reviewed announcements with a separate, optional write key.
+See [deployment](docs/deploy.md) for setup and revocation.

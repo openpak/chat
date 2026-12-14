@@ -62,6 +62,7 @@ func main() {
 	pakkaURL, pakkaKey := os.Getenv("CHAT_PAKKA_URL"), os.Getenv("CHAT_PAKKA_KEY")
 	if pakkaURL != "" && pakkaKey != "" {
 		go svc.Monitor(ctx, pakkaURL, pakkaKey)
+		go svc.Schedule.Refresh(ctx, os.Getenv("CHAT_MK8_URL"), os.Getenv("CHAT_MK8D_URL"), os.Getenv("CHAT_SPLAT3_URL"))
 	}
 	if n, err := strconv.Atoi(os.Getenv("CHAT_TITLE_RATE_PER_MIN")); err == nil && n > 0 {
 		svc.TitleRatePerMinute = n
@@ -72,7 +73,7 @@ func main() {
 
 	// HTTP: the website's surface.
 	mux := http.NewServeMux()
-	(&api.Server{Svc: svc, Key: internalKey, CommunityEnabled: pakkaURL != "" && pakkaKey != ""}).Register(mux)
+	(&api.Server{PublishKey: os.Getenv("CHAT_COMMUNITY_PUBLISH_KEY"), Svc: svc, Key: internalKey, CommunityEnabled: pakkaURL != "" && pakkaKey != ""}).Register(mux)
 	httpAddr := env("CHAT_HTTP_ADDR", "127.0.0.1:20130")
 	httpSrv := &http.Server{Addr: httpAddr, Handler: httplog.Middleware(mux)}
 	grpcAddr := env("CHAT_GRPC_ADDR", "127.0.0.1:20131")

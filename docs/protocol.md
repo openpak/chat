@@ -110,7 +110,7 @@ channel. An empty object selects updates. Unknown fields fail closed.
 - The worker sends posts to Pakka's dedicated Community endpoint. Review
   state is stored in chat. It never uses the Discord case notification path.
 
-Polling returns up to 50 posts with priority for pins. Use a disposable
+Polling returns up to 50 posts in chronological order. Use a disposable
 database for CHAT_TEST_DATABASE_URL. Tests reset the schema's message tables.
 
 Moderators can request queue for a visible channel to list unresolved
@@ -123,3 +123,43 @@ original post ID. A different moderator with channel access can reverse
 or uphold the warning. The inbox entry and temporary restriction commit
 together. Reversals replay history and cannot increase an active restriction.
 These actions never change game access or account status.
+
+### Community access and history
+
+Set category with the category action. Use override with scope (category or
+channel), capability (view, history, send, react or manage), effect (allow,
+deny or inherit) and either role or target member UUID. The member role
+applies to everyone. Category rules precede channel rules. At each level,
+a role denial wins ties, then the member setting wins. Inherit deletes the
+setting. Administrators retain recovery access. The updates landing page
+remains discoverable. Staff membership is required for manage. Pauses and
+timeouts take precedence over posting rights.
+
+Admin preview returns effective rights for a member or role without posts
+or private account state. Admin audit lists the last 50 channel actions.
+Follow and unfollow control channel ordering. Staff may set slow with seconds
+from 0 (off) to 3600. The pending count is visible to authorised staff.
+
+Use search for case-insensitive literal matching (120 bytes maximum) and
+pass older back as before for an exclusive history cursor. Pages are ordered
+by message ID, with up to 50 entries. The staff queue puts urgent items first.
+
+When configured, events includes official cups and upcoming rotation slots
+for accessible game channels. Offline lists unavailable sources. Set event
+to an ID from the snapshot with remind or forget. A send with event requires
+a room in the matching game channel during the live window. The server caps
+expiry at the earlier of two hours and the event end. Cancelled or unavailable
+events cannot accept new joins. Reminders are in-app only.
+
+### Pakka Updates
+
+POST /internal/community/announcements requires X-Publish-Key and an enabled
+pilot. Send JSON with key (3–64 lowercase letters, digits or hyphens, first
+character alphanumeric), revision (1–1000000), title (1–180 bytes) and body
+(1–4000 bytes). The first revision is 1. Identical retries return the same
+key and revision. Conflicting, stale or skipped revisions return 409.
+No channel, sender or private audience can be supplied. The updates view
+returns the newest public bulletins in announcements.
+
+A general member view grant cannot expose a private channel. Use a named
+role or individual exception for restricted access.

@@ -158,6 +158,9 @@ func (s *Service) CollectTitleGarbage(ctx context.Context, every time.Duration) 
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		if _, err := s.Store.Exec(ctx, `DELETE FROM community_reminders WHERE expires<=now()`); err != nil && ctx.Err() == nil {
+			log.Printf("chat: community reminder cleanup: %v", err)
+		}
 		if n, err := store.DeleteExpiredTitleMessages(ctx, s.Store, 5000); err != nil {
 			log.Printf("chat: title message gc: %v", err)
 		} else if n > 0 {

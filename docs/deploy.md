@@ -61,3 +61,23 @@ Set CHAT_COMMUNITY_PAUSED=1 and restart chat to stop new posts, reactions
 and room joins independently of the moderation worker. Keep the two Pakka
 settings configured. History, reports, staff review, notices, room departures
 and appeals remain available. Reset to 0 and restart to resume posting.
+
+### Community event feeds
+
+For pilot installations running PostgreSQL 15+, set CHAT_MK8_URL (Wii U),
+CHAT_MK8D_URL (Switch) and CHAT_SPLAT3_URL (Splatoon 3) to trusted internal
+read-only service origins. Omit the API path. Each origin can be disabled
+independently. The worker requests /api/v1/tournaments?official=true&limit=20
+or /api/v1/schedule.json every minute with a four-second timeout per source.
+It sends no member credentials and refuses redirects. Snapshot data older
+than two minutes is suppressed. Test feed failure before opening rooms.
+The existing ten-minute cleanup loop removes expired reminder rows.
+
+### Reviewed announcements
+
+Set CHAT_COMMUNITY_PUBLISH_KEY to a dedicated random secret shared only
+with the Pakka publisher. Keep the route internal. Leave the key empty to
+disable writes. Reusing the internal API key disables this endpoint too.
+Verify a second staff account can approve a test bulletin and that retrying
+the same revision leaves a single entry. Clear the publish key and restart
+to revoke writes. Existing bulletins remain readable.

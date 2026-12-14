@@ -23,6 +23,7 @@ import (
 )
 
 type Server struct {
+	PublishKey       string
 	CommunityEnabled bool
 	Svc              *service.Service
 	Key              string
@@ -36,6 +37,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("GET /internal/messages/{id}", s.message)
 	a("DELETE /internal/accounts/{account}/messages", s.eraseAccount)
 	a("POST /internal/accounts/{account}/community", s.community)
+	mux.HandleFunc("POST /internal/community/announcements", s.publishAnnouncement)
 	s.registerTitle(a)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 }

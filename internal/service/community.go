@@ -12,46 +12,76 @@ import (
 )
 
 type Command struct {
-	Target   string `json:"target"`
-	Role     string `json:"role"`
-	Action   string `json:"action"`
-	Channel  string `json:"channel"`
-	Body     string `json:"body"`
-	Nonce    string `json:"nonce"`
-	Post     int64  `json:"post"`
-	Capacity int    `json:"capacity"`
+	Event      string `json:"event"`
+	ends       *time.Time
+	Category   string `json:"category"`
+	Scope      string `json:"scope"`
+	Capability string `json:"capability"`
+	Effect     string `json:"effect"`
+	Seconds    int    `json:"seconds"`
+	Before     int64  `json:"before"`
+	Search     string `json:"search"`
+	Target     string `json:"target"`
+	Role       string `json:"role"`
+	Action     string `json:"action"`
+	Channel    string `json:"channel"`
+	Body       string `json:"body"`
+	Nonce      string `json:"nonce"`
+	Post       int64  `json:"post"`
+	Capacity   int    `json:"capacity"`
 }
 type Channel struct {
-	Reports int    `json:"reports,omitempty"`
-	Name    string `json:"name"`
-	Private bool   `json:"private"`
-	Write   bool   `json:"write"`
-	Unread  bool   `json:"unread"`
-	Muted   bool   `json:"muted"`
+	Category  string `json:"category"`
+	History   bool   `json:"history"`
+	Manage    bool   `json:"manage"`
+	React     bool   `json:"react"`
+	Following bool   `json:"following"`
+	Slow      int    `json:"slow"`
+	Pending   int    `json:"pending,omitempty"`
+	Reports   int    `json:"reports,omitempty"`
+	Name      string `json:"name"`
+	Private   bool   `json:"private"`
+	Write     bool   `json:"write"`
+	Unread    bool   `json:"unread"`
+	Muted     bool   `json:"muted"`
 }
 type Post struct {
-	Own      bool      `json:"own,omitempty"`
-	Pinned   bool      `json:"pinned,omitempty"`
-	Likes    int       `json:"likes,omitempty"`
-	Liked    bool      `json:"liked,omitempty"`
-	Review   string    `json:"review,omitempty"`
-	ID       int64     `json:"id"`
-	Author   string    `json:"author"`
-	Body     string    `json:"body"`
-	Created  time.Time `json:"created"`
-	Reply    int64     `json:"reply,omitempty"`
-	Capacity int       `json:"capacity,omitempty"`
-	Players  int       `json:"players,omitempty"`
-	Joined   bool      `json:"joined,omitempty"`
-	Reported bool      `json:"reported,omitempty"`
+	Event    string     `json:"event,omitempty"`
+	Expires  *time.Time `json:"expires,omitempty"`
+	Own      bool       `json:"own,omitempty"`
+	Pinned   bool       `json:"pinned,omitempty"`
+	Likes    int        `json:"likes,omitempty"`
+	Liked    bool       `json:"liked,omitempty"`
+	Review   string     `json:"review,omitempty"`
+	ID       int64      `json:"id"`
+	Author   string     `json:"author"`
+	Body     string     `json:"body"`
+	Created  time.Time  `json:"created"`
+	Reply    int64      `json:"reply,omitempty"`
+	Capacity int        `json:"capacity,omitempty"`
+	Players  int        `json:"players,omitempty"`
+	Joined   bool       `json:"joined,omitempty"`
+	Reported bool       `json:"reported,omitempty"`
+}
+type Announcement struct {
+	Key      string `json:"key"`
+	Revision int    `json:"revision"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
 }
 type Snapshot struct {
-	Notices  []Notice  `json:"notices,omitempty"`
-	Appeals  []Notice  `json:"appeals,omitempty"`
-	Channels []Channel `json:"channels"`
-	Posts    []Post    `json:"posts"`
-	Roles    []string  `json:"roles"`
-	Channel  string    `json:"channel"`
+	Announcements []Announcement `json:"announcements,omitempty"`
+	Events        []Event        `json:"events,omitempty"`
+	Offline       []string       `json:"offline,omitempty"`
+	Preview       *Channel       `json:"preview,omitempty"`
+	Audit         []change       `json:"audit,omitempty"`
+	Older         int64          `json:"older,omitempty"`
+	Notices       []Notice       `json:"notices,omitempty"`
+	Appeals       []Notice       `json:"appeals,omitempty"`
+	Channels      []Channel      `json:"channels"`
+	Posts         []Post         `json:"posts"`
+	Roles         []string       `json:"roles"`
+	Channel       string         `json:"channel"`
 }
 
 var customRole = regexp.MustCompile("^[a-z][a-z0-9-]{1,28}$")
@@ -109,26 +139,97 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		}
 		c.Action = "list"
 	}
-	rows, err := tx.Query(ctx, `SELECT CASE WHEN $5 THEN
- (SELECT count(*) FROM community_posts p WHERE p.channel=slug AND NOT removed AND (expires IS NULL OR expires>now())
- AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=p.id))) ELSE 0 END,
- slug,cardinality(audience)>0,NOT readonly OR $4,
- ARRAY(SELECT DISTINCT author::text FROM community_posts p WHERE p.channel=slug AND NOT removed AND author<>$1 AND p.id>coalesce(r.cursor,0) AND (expires IS NULL OR expires>now())),
- coalesce(r.muted,false)
- FROM community_channels LEFT JOIN community_reads r ON channel=slug AND account=$1
- WHERE cardinality(audience)=0 OR audience && $2::text[] OR $3 ORDER BY slug='updates' DESC,slug`, id, v.Roles, admin, slices.Contains(v.Roles, "publisher"), mod)
+	if c.Action == "category" || c.Action == "override" {
+		if !admin || restricted {
+			return v, ErrCommunity
+		}
+		if err = updateSettings(ctx, tx, id, c); err != nil {
+			return v, err
+		}
+		c.Action = "list"
+	}
+	rr, err := tx.Query(ctx, `SELECT scope,location,role,coalesce(member::text,''),capability,allowed FROM community_rules WHERE member IS NULL OR member=$1 OR $2`, id, admin)
 	if err != nil {
 		return v, err
 	}
-	var pending [][]string
-	v.Channels, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Channel, error) {
-		var ch Channel
-		var authors []string
-		e := row.Scan(&ch.Reports, &ch.Name, &ch.Private, &ch.Write, &authors, &ch.Muted)
-		pending = append(pending, authors)
-		return ch, e
-	})
+	rules, err := pgx.CollectRows(rr, pgx.RowToStructByPos[rule])
 	if err != nil {
+		return v, err
+	}
+	if c.Action == "preview" || c.Action == "audit" {
+		if !admin || restricted {
+			return v, ErrCommunity
+		}
+		v.Posts = []Post{}
+		v.Channels = []Channel{}
+		if c.Action == "preview" {
+			v.Preview, err = previewAccess(ctx, tx, c, rules, s.CommunityPaused)
+		} else {
+			var records pgx.Rows
+			records, err = tx.Query(ctx, `SELECT coalesce(actor::text,''),coalesce(subject::text,''),action,created FROM community_audit WHERE channel=$1 ORDER BY id DESC LIMIT 50`, c.Channel)
+			if err == nil {
+				v.Audit, err = pgx.CollectRows(records, pgx.RowToStructByPos[change])
+			}
+		}
+		return v, err
+	}
+	rows, err := tx.Query(ctx, `SELECT slug,category,audience,NOT readonly OR $2,slow_seconds,coalesce(r.muted,false),
+ EXISTS(SELECT 1 FROM community_follows WHERE account=$1 AND channel=slug)
+ FROM community_channels LEFT JOIN community_reads r ON channel=slug AND account=$1
+ ORDER BY slug='updates' DESC,7 DESC,category,slug`, id, slices.Contains(v.Roles, "publisher"))
+	if err != nil {
+		return v, err
+	}
+	type entry struct {
+		Name, Category   string
+		Audience         []string
+		Write            bool
+		Slow             int
+		Muted, Following bool
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[entry])
+	if err != nil {
+		return v, err
+	}
+	visible := []string{}
+	index := map[string]int{}
+	for _, e := range entries {
+		ch, ok := permissions(Channel{Name: e.Name, Category: e.Category, Private: len(e.Audience) > 0, Write: e.Write, Slow: e.Slow, Muted: e.Muted, Following: e.Following}, e.Audience, v.Roles, id, rules, restricted, s.CommunityPaused)
+		if !ok {
+			continue
+		}
+		index[ch.Name] = len(v.Channels)
+		v.Channels = append(v.Channels, ch)
+		if ch.History {
+			visible = append(visible, ch.Name)
+		}
+	}
+	pending := make([][]string, len(v.Channels))
+	rows, err = tx.Query(ctx, `SELECT p.channel,
+ array_agg(DISTINCT author::text) FILTER(WHERE author<>$1 AND p.id>coalesce(r.cursor,0)),
+ count(*) FILTER(WHERE $3 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=p.id))),
+ count(*) FILTER(WHERE $3 AND NOT screened)
+ FROM community_posts p LEFT JOIN community_reads r ON r.channel=p.channel AND r.account=$1
+ WHERE p.channel=ANY($2) AND NOT removed AND (expires IS NULL OR expires>now()) GROUP BY p.channel`, id, visible, mod)
+	if err != nil {
+		return v, err
+	}
+	for rows.Next() {
+		var name string
+		var authors []string
+		var reports, waiting int
+		if err = rows.Scan(&name, &authors, &reports, &waiting); err != nil {
+			rows.Close()
+			return v, err
+		}
+		n := index[name]
+		pending[n] = authors
+		if v.Channels[n].Manage {
+			v.Channels[n].Reports = reports
+			v.Channels[n].Pending = waiting
+		}
+	}
+	if err = rows.Err(); err != nil {
 		return v, err
 	}
 	blocked := map[string]bool{id: false}
@@ -152,10 +253,46 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		return v, ErrCommunity
 	}
 	ch := &v.Channels[idx]
-	if restricted || s.CommunityPaused {
-		for i := range v.Channels {
-			v.Channels[i].Write = false
+	if ch.Name == "updates" && ch.History {
+		items, e := tx.Query(ctx, `SELECT key,revision,title,body FROM community_announcements ORDER BY updated DESC,key LIMIT 20`)
+		if e != nil {
+			return v, e
 		}
+		v.Announcements, e = pgx.CollectRows(items, pgx.RowToStructByPos[Announcement])
+		if e != nil {
+			return v, e
+		}
+	}
+	mod = ch.Manage
+	if err = s.calendar(ctx, tx, id, &c, &v); err != nil {
+		return v, err
+	}
+	if !ch.History && !slices.Contains([]string{"", "list", "read_all", "mute", "unmute", "follow", "unfollow", "appeal"}, c.Action) {
+		return v, ErrCommunity
+	}
+	if c.Action == "slow" {
+		if !mod || c.Seconds < 0 || c.Seconds > 3600 {
+			return v, ErrCommunity
+		}
+		if _, err = tx.Exec(ctx, `UPDATE community_channels SET slow_seconds=$2 WHERE slug=$1`, c.Channel, c.Seconds); err != nil {
+			return v, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO community_audit(actor,action,channel) VALUES($1,'slow:'||$2::int::text,$3)`, id, c.Seconds, c.Channel); err != nil {
+			return v, err
+		}
+		ch.Slow = c.Seconds
+		c.Action = "list"
+	}
+	if c.Action == "follow" || c.Action == "unfollow" {
+		ch.Following = c.Action == "follow"
+		query := `DELETE FROM community_follows WHERE account=$1 AND channel=$2`
+		if ch.Following {
+			query = `INSERT INTO community_follows VALUES($1,$2) ON CONFLICT DO NOTHING`
+		}
+		if _, err = tx.Exec(ctx, query, id, c.Channel); err != nil {
+			return v, err
+		}
+		c.Action = "list"
 	}
 	if c.Action == "read_all" {
 		for i, channel := range v.Channels {
@@ -213,10 +350,28 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		}
 		c.Action = "list"
 	}
+	if c.Action == "join" {
+		var event string
+		if e := tx.QueryRow(ctx, `SELECT event FROM community_posts WHERE id=$1 AND channel=$2`, c.Post, c.Channel).Scan(&event); e != nil {
+			return v, ErrCommunity
+		}
+		if event != "" && !slices.ContainsFunc(v.Events, func(e Event) bool {
+			return e.ID == event && e.Channel == c.Channel && e.End.After(time.Now()) && !time.Now().Before(e.Start)
+		}) {
+			return v, ErrCommunity
+		}
+	}
 	if err = apply(ctx, tx, id, c, ch, mod); err != nil {
 		return v, err
 	}
-	rows, err = tx.Query(ctx, `SELECT author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
+	if !ch.History {
+		v.Posts = []Post{}
+		return v, tx.Commit(ctx)
+	}
+	if c.Before < 0 || len(c.Search) > 120 {
+		return v, ErrCommunity
+	}
+	rows, err = tx.Query(ctx, `SELECT event,expires,author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
  EXISTS(SELECT 1 FROM community_reactions WHERE post=id AND account=$2),
  CASE WHEN $3 THEN review ELSE '' END,id,author::text,body,created,coalesce(reply,0),capacity,
  (SELECT count(*) FROM community_attendees WHERE post=id),
@@ -224,7 +379,8 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
  $3 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id))
  FROM community_posts WHERE channel=$1 AND NOT removed AND (expires IS NULL OR expires>now())
  AND (NOT $4 OR review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id))
- ORDER BY CASE WHEN $4 AND review='urgent' THEN 0 ELSE 1 END,pinned DESC,id DESC LIMIT 50`, c.Channel, id, mod, queue)
+ AND ($5::bigint=0 OR id<$5) AND ($6::text='' OR strpos(lower(body),lower($6))>0)
+ ORDER BY CASE WHEN $4 AND review='urgent' THEN 0 ELSE 1 END,id DESC LIMIT 51`, c.Channel, id, mod, queue, c.Before, strings.TrimSpace(c.Search))
 	if err != nil {
 		return v, err
 	}
@@ -234,6 +390,12 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	v.Posts = []Post{}
 
+	if len(posts) > 50 {
+		posts = posts[:50]
+		if !queue {
+			v.Older = posts[49].ID
+		}
+	}
 	for _, p := range posts {
 		if _, ok := blocked[p.Author]; !ok && p.Author != id {
 			b, e := s.Core.Blocked(ctx, id, p.Author)
@@ -241,6 +403,9 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 				return v, e
 			}
 			blocked[p.Author] = b
+		}
+		if p.Event != "" && !slices.ContainsFunc(v.Events, func(e Event) bool { return e.ID == p.Event && e.End.After(time.Now()) }) && !queue {
+			continue
 		}
 		if !blocked[p.Author] {
 			v.Posts = append(v.Posts, p)
@@ -280,14 +445,15 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 			return ErrCommunity
 		}
 		var post int64
-		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply)
-    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN now()+interval '2 hours' END,nullif($6::bigint,0)
-    WHERE ($6=0 OR EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND id=$6 AND NOT removed))
+		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply,event)
+    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN least(now()+interval '2 hours',$8::timestamptz) END,nullif($6::bigint,0),$9
+    WHERE ($6=0 OR EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND id=$6 AND NOT removed AND (expires IS NULL OR expires>now())))
+    AND NOT EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND author=$2 AND created>now()-$7::int*interval '1 second')
     AND (SELECT count(*) FROM community_posts WHERE author=$2 AND created>now()-interval '1 minute')<20
-    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post).Scan(&post)
+    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post, ch.Slow, c.ends, c.Event).Scan(&post)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var same bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post).Scan(&same)
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6 AND event=$7)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post, c.Event).Scan(&same)
 			if err == nil && !same {
 				return ErrCommunity
 			}
@@ -313,7 +479,7 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 	}
 	switch c.Action {
 	case "like", "unlike":
-		if !ch.Write {
+		if !ch.React {
 			return ErrCommunity
 		}
 		if c.Action == "like" {

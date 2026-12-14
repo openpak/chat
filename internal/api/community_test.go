@@ -3,9 +3,11 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"openpak/chat/internal/service"
+	"strings"
 	"testing"
 	"time"
 )
@@ -167,4 +169,120 @@ func TestCommunity(t *testing.T) {
 	call(b, join, true)
 	exec("UPDATE community_members SET roles='{}' WHERE account=$1", a)
 	call(a, service.Command{Channel: "development"}, true)
+}
+
+func TestChannelRulesAndHistory(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := context.Background()
+	admin := "11111111-1111-1111-1111-111111111111"
+	member := "22222222-2222-2222-2222-222222222222"
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, e := s.Svc.Store.Exec(ctx, query, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	exec("TRUNCATE community_members,community_rules CASCADE")
+	exec("INSERT INTO community_members(account,roles) VALUES($1,'{admin}'),($2,'{tester,developer}')", admin, member)
+	exec("INSERT INTO community_channels(slug,audience,category) VALUES('qa-room','{reviewers}','qa') ON CONFLICT DO NOTHING")
+	defer exec("DELETE FROM community_rules WHERE location IN ('qa-room','qa')")
+	defer exec("DELETE FROM community_channels WHERE slug='qa-room'")
+	defer exec("DELETE FROM community_posts WHERE channel='qa-room'")
+	call := func(who string, c service.Command, denied bool) service.Snapshot {
+		t.Helper()
+		c.Channel = "qa-room"
+		v, e := s.Svc.Community(ctx, who, c)
+		if denied && !errors.Is(e, service.ErrCommunity) || !denied && e != nil {
+			t.Fatalf("%+v => %v", c, e)
+		}
+		return v
+	}
+	rule := service.Command{Action: "override", Scope: "category", Role: "tester", Capability: "view", Effect: "allow"}
+	call(member, rule, true)
+	call(admin, rule, false)
+	call(member, service.Command{}, false)
+	rule.Role = "developer"
+	rule.Effect = "deny"
+	call(admin, rule, false)
+	call(member, service.Command{}, true)
+	rule.Role = ""
+	rule.Target = member
+	rule.Scope = "channel"
+	rule.Effect = "allow"
+	call(admin, rule, false)
+	call(member, service.Command{Action: "follow"}, false)
+	preview := service.Command{Action: "preview", Target: member}
+	v := call(admin, preview, false)
+	if v.Preview == nil || !v.Preview.Write || v.Preview.Manage || v.Preview.Following || len(v.Posts) != 0 || len(v.Channels) != 0 {
+		t.Fatal(v)
+	}
+	call(member, preview, true)
+	call(member, service.Command{Action: "slow", Seconds: 30}, true)
+	call(admin, service.Command{Action: "slow", Seconds: 30}, false)
+	send := service.Command{Action: "send", Nonce: "first-send", Body: "Test result"}
+	call(member, send, false)
+	call(member, send, false)
+	send.Nonce = "next-send"
+	call(member, send, true)
+	exec("INSERT INTO community_posts(channel,author,body,nonce) SELECT 'qa-room',$1,'old '||i,'load-'||i FROM generate_series(1,55)i", admin)
+	v = call(member, service.Command{}, false)
+	if len(v.Posts) != 50 || v.Older == 0 {
+		t.Fatal("missing cursor")
+	}
+	if older := call(member, service.Command{Before: v.Older}, false); len(older.Posts) != 6 || older.Posts[5].ID >= v.Older {
+		t.Fatal("overlapping history")
+	}
+	if len(call(member, service.Command{Search: "RESULT"}, false).Posts) != 1 {
+		t.Fatal("search")
+	}
+	rule.Capability = "history"
+	rule.Effect = "deny"
+	call(admin, rule, false)
+	v = call(member, service.Command{Search: "result"}, false)
+	if len(v.Posts) != 0 {
+		t.Fatal("history leaked")
+	}
+	for _, ch := range v.Channels {
+		if ch.Name == "qa-room" && (ch.Unread || ch.Write || ch.React || ch.Manage) {
+			t.Fatal(ch)
+		}
+	}
+	rule.Capability = "view"
+	rule.Effect = "inherit"
+	call(admin, rule, false)
+	call(member, service.Command{Search: "old"}, true)
+	call(member, service.Command{Action: "audit"}, true)
+	if len(call(admin, service.Command{Action: "audit"}, false).Audit) < 5 {
+		t.Fatal("missing audit")
+	}
+}
+
+func TestAnnouncementRevisions(t *testing.T) {
+	s, _, key := setup(t)
+	s.PublishKey = "publisher"
+	s.CommunityEnabled = true
+	mux := http.NewServeMux()
+	s.Register(mux)
+	ctx := context.Background()
+	if _, err := s.Svc.Store.Exec(ctx, "DELETE FROM community_announcements WHERE key='weekend'"); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Svc.Store.Exec(ctx, "DELETE FROM community_announcements WHERE key='weekend'")
+	send := func(auth string, n int, text string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/internal/community/announcements", strings.NewReader(fmt.Sprintf(`{"key":"weekend","title":"Cup","revision":%d,"body":%q}`, n, text)))
+		r.Header.Set("X-Publish-Key", auth)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("revision %d: %d %s", n, w.Code, w.Body.String())
+		}
+	}
+	send(key, 1, "First", 404)
+	send("publisher", 2, "Missing", 409)
+	send("publisher", 1, "First", 200)
+	send("publisher", 1, "First", 200)
+	send("publisher", 1, "Conflict", 409)
+	send("publisher", 2, "Cancelled", 200)
+	send("publisher", 1, "First", 409)
 }
