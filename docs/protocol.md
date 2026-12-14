@@ -145,7 +145,8 @@ pass older back as before for an exclusive history cursor. Pages are ordered
 by message ID, with up to 50 entries. The staff queue puts urgent items first.
 
 When configured, events includes official cups and upcoming rotation slots
-for accessible game channels. Offline lists unavailable sources. Set event
+along with Splatfests, Big Run, Eggstra Work, Challenge slots, Party Crash,
+Maximus Cup and timed Tera Raids for accessible game channels. Offline lists unavailable sources. Set event
 to an ID from the snapshot with remind or forget. A send with event requires
 a room in the matching game channel during the live window. The server caps
 expiry at the earlier of two hours and the event end. Cancelled or unavailable

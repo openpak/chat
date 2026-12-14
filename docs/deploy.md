@@ -71,6 +71,10 @@ independently. The worker requests /api/v1/tournaments?official=true&limit=20
 or /api/v1/schedule.json every minute with a four-second timeout per source.
 It sends no member credentials and refuses redirects. Snapshot data older
 than two minutes is suppressed. Test feed failure before opening rooms.
+The worker also calls GET /v1/community/calendar on CHAT_PAKKA_URL using
+CHAT_PAKKA_KEY. Update Pakka first. Keep its Splatfest and event watchers
+configured. No game administration key is required by chat. Special events
+use the splatoon and switch channels and respect history access.
 The existing ten-minute cleanup loop removes expired reminder rows.
 
 ### Reviewed announcements

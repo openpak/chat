@@ -36,9 +36,16 @@ type Schedule struct{ latest atomic.Pointer[Calendar] }
 type gameSource struct{ label, origin string }
 
 func fetchGame(ctx context.Context, url string, out any) bool {
+	return fetchCalendar(ctx, url, "", out)
+}
+
+func fetchCalendar(ctx context.Context, url, key string, out any) bool {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return false
+	}
+	if key != "" {
+		req.Header.Set("X-Internal-Key", key)
 	}
 	hc := http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := hc.Do(req)
@@ -123,10 +130,42 @@ func collectGames(ctx context.Context, sources []gameSource, now time.Time) *Cal
 	slices.SortStableFunc(cal.Events, func(a, b Event) int { return a.Start.Compare(b.Start) })
 	return cal
 }
-func (s *Schedule) Refresh(ctx context.Context, wiiu, sw, splat string) {
+
+// Keep routing local. Pakka can supply times and labels, never a channel,
+// room code, reminder or permission.
+func (cal *Calendar) addSpecials(ctx context.Context, origin, key string) {
+	var feed struct {
+		Events  []Event
+		Offline []string
+	}
+	if key == "" || !fetchCalendar(ctx, strings.TrimRight(origin, "/")+"/v1/community/calendar", key, &feed) || feed.Events == nil {
+		cal.Offline = append(cal.Offline, "Special events")
+		return
+	}
+	cal.Offline = append(cal.Offline, feed.Offline...)
+	for _, e := range feed.Events {
+		if !strings.HasPrefix(e.ID, "special/") || len(e.ID) > 64 || e.Title == "" || len(e.Title) > 240 || len(e.Detail) > 512 || e.Start.IsZero() || !e.End.After(e.Start) || !e.End.After(cal.Checked) {
+			continue
+		}
+		switch e.Game {
+		case "Splatoon", "Splatoon 2", "Splatoon 3":
+			e.Channel = "splatoon"
+		case "ARMS", "Tetris 99", "Pokémon Scarlet & Violet":
+			e.Channel = "switch"
+		default:
+			continue
+		}
+		e.Code, e.Remind = "", false
+		cal.Events = append(cal.Events, e)
+	}
+	slices.SortStableFunc(cal.Events, func(a, b Event) int { return a.Start.Compare(b.Start) })
+}
+func (s *Schedule) Refresh(ctx context.Context, wiiu, sw, splat, pakkaURL, pakkaKey string) {
 	sources := []gameSource{{"Mario Kart 8 · Wii U", wiiu}, {"Mario Kart 8 Deluxe · Switch", sw}, {"Splatoon 3", splat}}
 	for {
-		s.latest.Store(collectGames(ctx, sources, time.Now().UTC()))
+		cal := collectGames(ctx, sources, time.Now().UTC())
+		cal.addSpecials(ctx, pakkaURL, pakkaKey)
+		s.latest.Store(cal)
 		select {
 		case <-ctx.Done():
 			return

@@ -84,3 +84,28 @@ func TestEventRoomAndReminder(t *testing.T) {
 		t.Fatal("cancelled room")
 	}
 }
+
+func TestSpecialCalendar(t *testing.T) {
+	now := time.Now().UTC()
+	cal := Calendar{Checked: now}
+	valid := Event{ID: "special/abc", Game: "Splatoon 3", Title: "Splatfest", Start: now, End: now.Add(time.Hour), Code: "ignore", Channel: "staff", Remind: true}
+	arms := valid
+	arms.Game, arms.ID = "ARMS", "special/party"
+	invalid := valid
+	invalid.End = now
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Internal-Key") != "test" || r.URL.Path != "/v1/community/calendar" {
+			t.Error("wrong calendar request")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"events": []Event{valid, arms, invalid}})
+	}))
+	cal.addSpecials(t.Context(), source.URL, "test")
+	source.Close()
+	if len(cal.Events) != 2 || cal.Events[0].Channel != "splatoon" || cal.Events[0].Code != "" || cal.Events[0].Remind || cal.Events[1].Channel != "switch" {
+		t.Fatal(cal)
+	}
+	cal.addSpecials(t.Context(), source.URL, "test")
+	if len(cal.Offline) != 1 || len(cal.Events) != 2 {
+		t.Fatal(cal)
+	}
+}

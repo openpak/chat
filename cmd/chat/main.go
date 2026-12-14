@@ -62,7 +62,7 @@ func main() {
 	pakkaURL, pakkaKey := os.Getenv("CHAT_PAKKA_URL"), os.Getenv("CHAT_PAKKA_KEY")
 	if pakkaURL != "" && pakkaKey != "" {
 		go svc.Monitor(ctx, pakkaURL, pakkaKey)
-		go svc.Schedule.Refresh(ctx, os.Getenv("CHAT_MK8_URL"), os.Getenv("CHAT_MK8D_URL"), os.Getenv("CHAT_SPLAT3_URL"))
+		go svc.Schedule.Refresh(ctx, os.Getenv("CHAT_MK8_URL"), os.Getenv("CHAT_MK8D_URL"), os.Getenv("CHAT_SPLAT3_URL"), pakkaURL, pakkaKey)
 	}
 	if n, err := strconv.Atoi(os.Getenv("CHAT_TITLE_RATE_PER_MIN")); err == nil && n > 0 {
 		svc.TitleRatePerMinute = n
