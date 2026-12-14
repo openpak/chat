@@ -12,6 +12,8 @@ import (
 )
 
 type Command struct {
+	Filename   string `json:"filename"`
+	Attachment []byte `json:"attachment"`
 	Event      string `json:"event"`
 	ends       *time.Time
 	Category   string `json:"category"`
@@ -46,6 +48,8 @@ type Channel struct {
 	Muted     bool   `json:"muted"`
 }
 type Post struct {
+	Filename string     `json:"filename,omitempty"`
+	Size     int        `json:"size,omitempty"`
 	Event    string     `json:"event,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Own      bool       `json:"own,omitempty"`
@@ -70,6 +74,8 @@ type Announcement struct {
 	Body     string `json:"body"`
 }
 type Snapshot struct {
+	Filename      string         `json:"filename,omitempty"`
+	Attachment    []byte         `json:"attachment,omitempty"`
 	Announcements []Announcement `json:"announcements,omitempty"`
 	Events        []Event        `json:"events,omitempty"`
 	Offline       []string       `json:"offline,omitempty"`
@@ -118,6 +124,14 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	admin := slices.Contains(v.Roles, "admin")
 	mod := !restricted && (admin || slices.Contains(v.Roles, "moderator"))
+	if err = c.validateAttachment(); err != nil {
+		return v, err
+	}
+	if c.Action == "download" {
+		if c.Post <= 0 {
+			return v, ErrCommunity
+		}
+	}
 	if c.Action == "create_private" || c.Action == "allow_role" || c.Action == "deny_role" {
 		if !admin || restricted || !validRole(c.Role) || !customRole.MatchString(c.Channel) {
 			return v, ErrCommunity
@@ -361,6 +375,22 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 			return v, ErrCommunity
 		}
 	}
+	if c.Action == "download" {
+		var author, event string
+		if !ch.History {
+			return v, ErrCommunity
+		}
+		err = tx.QueryRow(ctx, `SELECT author::text,event,filename,attachment FROM community_posts WHERE id=$1 AND channel=$2 AND NOT removed AND attachment IS NOT NULL AND (expires IS NULL OR expires>now())`, c.Post, c.Channel).Scan(&author, &event, &v.Filename, &v.Attachment)
+		if err != nil || event != "" {
+			return Snapshot{}, ErrCommunity
+		}
+		if author != id {
+			if b, e := s.Core.Blocked(ctx, id, author); e != nil || b {
+				return Snapshot{}, ErrCommunity
+			}
+		}
+		return Snapshot{Attachment: v.Attachment, Filename: v.Filename}, tx.Commit(ctx)
+	}
 	if err = apply(ctx, tx, id, c, ch, mod); err != nil {
 		return v, err
 	}
@@ -371,7 +401,7 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	if c.Before < 0 || len(c.Search) > 120 {
 		return v, ErrCommunity
 	}
-	rows, err = tx.Query(ctx, `SELECT event,expires,author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
+	rows, err = tx.Query(ctx, `SELECT filename,coalesce(octet_length(attachment),0),event,expires,author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
  EXISTS(SELECT 1 FROM community_reactions WHERE post=id AND account=$2),
  CASE WHEN $3 THEN review ELSE '' END,id,author::text,body,created,coalesce(reply,0),capacity,
  (SELECT count(*) FROM community_attendees WHERE post=id),
@@ -445,15 +475,16 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 			return ErrCommunity
 		}
 		var post int64
-		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply,event)
-    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN least(now()+interval '2 hours',$8::timestamptz) END,nullif($6::bigint,0),$9
+		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply,event,filename,attachment)
+    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN least(now()+interval '2 hours',$8::timestamptz) END,nullif($6::bigint,0),$9,$10,$11
     WHERE ($6=0 OR EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND id=$6 AND NOT removed AND (expires IS NULL OR expires>now())))
     AND NOT EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND author=$2 AND created>now()-$7::int*interval '1 second')
+    AND ($10::text='' OR (SELECT count(*) FROM community_posts WHERE author=$2 AND filename<>'' AND created>now()-interval '1 day')<25)
     AND (SELECT count(*) FROM community_posts WHERE author=$2 AND created>now()-interval '1 minute')<20
-    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post, ch.Slow, c.ends, c.Event).Scan(&post)
+    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post, ch.Slow, c.ends, c.Event, c.Filename, c.Attachment).Scan(&post)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var same bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6 AND event=$7)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post, c.Event).Scan(&same)
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6 AND event=$7 AND filename=$8 AND attachment IS NOT DISTINCT FROM $9::bytea)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post, c.Event, c.Filename, c.Attachment).Scan(&same)
 			if err == nil && !same {
 				return ErrCommunity
 			}
@@ -502,7 +533,7 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 			return ErrCommunity
 		}
 		if c.Action == "remove" {
-			_, err = tx.Exec(ctx, `UPDATE community_posts SET removed=true WHERE id=$1`, c.Post)
+			_, err = tx.Exec(ctx, `UPDATE community_posts SET removed=true,filename='',attachment=NULL WHERE id=$1`, c.Post)
 		} else {
 			_, err = tx.Exec(ctx, `DELETE FROM community_reports WHERE post=$1`, c.Post)
 			if err == nil {

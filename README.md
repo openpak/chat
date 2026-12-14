@@ -60,5 +60,12 @@ and direct-message friendship checks are unchanged.
 Community pilot access rules require PostgreSQL 15 or newer. See
 [protocol](docs/protocol.md) for rule precedence, history and moderation.
 
-Pakka Updates accepts reviewed announcements with a separate, optional write key.
+Updates accepts reviewed announcements with a separate, optional write key.
 See [deployment](docs/deploy.md) for setup and revocation.
+
+Regular Community sends may include a filename and base64 attachment (PNG,
+JPEG, UTF-8 TXT or LOG, up to 1 MiB, 25 files per member per rolling day).
+Images are re-encoded and limited to 4096 pixels per side and 8 megapixels.
+History returns filenames and sizes. The download command checks channel
+history, blocks and removal using the post ID. Removal clears the stored file.
+Pakka reviews the message text only. Help includes help, ayuda and ajuda.

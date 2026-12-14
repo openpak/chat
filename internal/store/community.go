@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS community_posts (
  capacity integer NOT NULL DEFAULT 0 CHECK(capacity BETWEEN 0 AND 64),
  expires timestamptz, reply bigint REFERENCES community_posts ON DELETE SET NULL,
  UNIQUE(author,nonce));
+ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS filename text NOT NULL DEFAULT '';
+ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS attachment bytea;
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS assess_after timestamptz;
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS review text NOT NULL DEFAULT '';
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false;
@@ -66,6 +68,7 @@ CREATE TABLE IF NOT EXISTS community_follows (
 CREATE INDEX IF NOT EXISTS community_author_time ON community_posts(author,created DESC);
 INSERT INTO community_channels(slug,category,readonly) VALUES
  ('rules','start',true),('welcome','start',true),('status','start',true),
+ ('ayuda','support',false),('ajuda','support',false),
  ('help','support',false),('bugs','support',false),('suggestions','support',false),
  ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),
  ('wii','platforms',false),('ds','platforms',false) ON CONFLICT DO NOTHING;
