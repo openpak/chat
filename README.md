@@ -69,3 +69,6 @@ Images are re-encoded and limited to 4096 pixels per side and 8 megapixels.
 History returns filenames and sizes. The download command checks channel
 history, blocks and removal using the post ID. Removal clears the stored file.
 Pakka reviews the message text only. Help includes help, ayuda and ajuda.
+
+The Platforms category also includes ps3, ps4, xbox and xbox-360. Existing channel settings are preserved on upgrade.
+The Staff group adds tickets, alerts, logs and moderation for moderators and admins. Messages stay in Community. These rooms do not grant website staff privileges or mirror private ticket data.

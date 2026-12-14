@@ -66,10 +66,14 @@ CREATE TABLE IF NOT EXISTS community_follows (
  account uuid REFERENCES community_members ON DELETE CASCADE,
  channel text REFERENCES community_channels ON DELETE CASCADE,PRIMARY KEY(account,channel));
 CREATE INDEX IF NOT EXISTS community_author_time ON community_posts(author,created DESC);
+INSERT INTO community_channels(slug,category,audience) VALUES
+ ('tickets','staff','{moderator}'),('alerts','staff','{moderator}'),
+ ('logs','staff','{moderator}'),('moderation','staff','{moderator}') ON CONFLICT DO NOTHING;
 INSERT INTO community_channels(slug,category,readonly) VALUES
  ('rules','start',true),('welcome','start',true),('status','start',true),
  ('ayuda','support',false),('ajuda','support',false),
  ('help','support',false),('bugs','support',false),('suggestions','support',false),
+ ('ps3','platforms',false),('ps4','platforms',false),('xbox','platforms',false),('xbox-360','platforms',false),
  ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),
  ('wii','platforms',false),('ds','platforms',false) ON CONFLICT DO NOTHING;
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS event text NOT NULL DEFAULT '';
