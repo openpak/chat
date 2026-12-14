@@ -39,6 +39,10 @@ func TestCommunity(t *testing.T) {
 	cmd := service.Command{Action: "send", Nonce: "abcdef12", Body: "Race", Capacity: 2}
 	call(a, cmd, true)
 	cmd.Channel = "mario-kart"
+	s.Svc.CommunityPaused = true
+	call(a, cmd, true)
+	call(b, service.Command{Channel: cmd.Channel}, false)
+	s.Svc.CommunityPaused = false
 	call(a, cmd, false)
 	v := call(a, cmd, false)
 	if len(v.Posts) != 1 || v.Posts[0].Players != 1 {

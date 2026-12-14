@@ -152,7 +152,7 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		return v, ErrCommunity
 	}
 	ch := &v.Channels[idx]
-	if restricted {
+	if restricted || s.CommunityPaused {
 		for i := range v.Channels {
 			v.Channels[i].Write = false
 		}

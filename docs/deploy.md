@@ -56,3 +56,8 @@ timed restrictions, appeals and reversals with synthetic accounts. Set
 CHAT_POLICY_TEST_DATABASE_URL to a second disposable PostgreSQL database when
 running the policy tests. Do not enable live enforcement before approval of
 the multilingual notice, independent appeal coverage and retention rules.
+
+Set CHAT_COMMUNITY_PAUSED=1 and restart chat to stop new posts, reactions
+and room joins independently of the moderation worker. Keep the two Pakka
+settings configured. History, reports, staff review, notices, room departures
+and appeals remain available. Reset to 0 and restart to resume posting.

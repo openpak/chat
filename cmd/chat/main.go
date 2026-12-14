@@ -58,6 +58,7 @@ func main() {
 		}
 		svc.WarningStart = start
 	}
+	svc.CommunityPaused = os.Getenv("CHAT_COMMUNITY_PAUSED") == "1"
 	pakkaURL, pakkaKey := os.Getenv("CHAT_PAKKA_URL"), os.Getenv("CHAT_PAKKA_KEY")
 	if pakkaURL != "" && pakkaKey != "" {
 		go svc.Monitor(ctx, pakkaURL, pakkaKey)
