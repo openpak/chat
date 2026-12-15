@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 var ErrGroup = errors.New("group unavailable")
 
 type GroupCommand struct {
+	Target  string   `json:"target,omitempty"`
 	Action  string   `json:"action"`
 	Room    string   `json:"room"`
 	Title   string   `json:"title"`
@@ -46,6 +48,9 @@ type groupLine struct {
 // Only the authenticated internal caller may see Notify. The gateway strips
 // it before responding. Never return other invitees to a pending participant.
 type GroupResult struct {
+	Owner    string         `json:"owner,omitempty"`
+	Title    string         `json:"title,omitempty"`
+	Pending  []string       `json:"pending,omitempty"`
 	Room     string         `json:"room,omitempty"`
 	Groups   []groupSummary `json:"groups,omitempty"`
 	Members  []string       `json:"members,omitempty"`
@@ -134,7 +139,7 @@ func (s *Service) groupList(ctx context.Context, a string) (GroupResult, error) 
 func (s *Service) createGroup(ctx context.Context, tx pgx.Tx, a string, c GroupCommand) (GroupResult, error) {
 	var out GroupResult
 	title := strings.TrimSpace(c.Title)
-	if len(c.Invite) < 2 || len(c.Invite) > 9 || title == "" || utf8.RuneCountInString(title) > 60 || strings.ContainsAny(title, "\x00\r\n") {
+	if len(c.Invite) < 2 || len(c.Invite) > 9 || !validGroupTitle(title) {
 		return out, ErrGroup
 	}
 	ids := []string{a}
@@ -188,10 +193,10 @@ func (s *Service) createGroup(ctx context.Context, tx pgx.Tx, a string, c GroupC
 
 func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupCommand) (GroupResult, error) {
 	var out GroupResult
-	var owner string
+	var owner, title string
 	var joined bool
 	var since int64
-	err := tx.QueryRow(ctx, `SELECT g.owner,p.joined,p.joined_after FROM dm_groups g JOIN dm_participants p ON g.id=p.room WHERE p.account=$1 AND g.id=$2 FOR UPDATE OF g,p`, a, c.Room).Scan(&owner, &joined, &since)
+	err := tx.QueryRow(ctx, `SELECT g.owner,g.title,p.joined,p.joined_after FROM dm_groups g JOIN dm_participants p ON g.id=p.room WHERE p.account=$1 AND g.id=$2 FOR UPDATE OF g,p`, a, c.Room).Scan(&owner, &title, &joined, &since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrGroup
 	}
@@ -199,24 +204,47 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		return out, err
 	}
 	out.Room = c.Room
-	if c.Action == "leave" {
-		if owner == a {
-			_, err = tx.Exec(ctx, `DELETE FROM dm_groups WHERE id=$1`, c.Room)
-		} else {
-			_, err = tx.Exec(ctx, `DELETE FROM dm_participants WHERE room=$1 AND account=$2`, c.Room, a)
+	// The group lock serializes changes to capacity, ownership and join boundaries.
+	var ids, pending []string
+	err = tx.QueryRow(ctx, `SELECT
+ ARRAY(SELECT account::text FROM dm_participants WHERE room=$1 AND joined ORDER BY account),
+ ARRAY(SELECT account::text FROM dm_participants WHERE room=$1 AND NOT joined ORDER BY account)`, c.Room).Scan(&ids, &pending)
+	if err != nil {
+		return out, err
+	}
+	// A stale Leave button must never close a recently transferred group.
+	switch c.Action {
+	case "close":
+		if a != owner {
+			return out, ErrGroup
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM dm_groups WHERE id=$1`, c.Room)
+		out.Notify = append(ids, pending...)
+		return out, err
+	case "leave", "decline":
+		if a == owner || joined != (c.Action == "leave") {
+			return out, ErrGroup
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM dm_participants WHERE room=$1 AND account=$2`, c.Room, a)
+		out.Notify = ids
+		if !joined {
+			out.Notify = []string{a, owner}
 		}
 		return out, err
 	}
 	if !joined && c.Action != "join" {
 		return out, ErrGroup
 	}
-	rows, err := tx.Query(ctx, `SELECT account FROM dm_participants WHERE room=$1 AND joined ORDER BY account`, c.Room)
-	if err != nil {
-		return out, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return out, err
+	target := strings.ToLower(c.Target)
+	switch c.Action {
+	case "invite", "remove", "revoke", "transfer":
+		if a != owner || target == a || !uuidRE.MatchString(target) {
+			return out, ErrGroup
+		}
+	case "rename":
+		if a != owner {
+			return out, ErrGroup
+		}
 	}
 	for _, id := range ids {
 		if id == a {
@@ -231,6 +259,55 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		}
 	}
 	switch c.Action {
+	case "invite":
+		if len(ids)+len(pending) >= 10 || slices.Contains(ids, target) || slices.Contains(pending, target) || !s.limiter.allow("group-invite:"+a, 20, time.Now()) {
+			return out, ErrGroup
+		}
+		ok, e := s.Core.MayTalk(ctx, a, target)
+		if e != nil {
+			return out, e
+		}
+		if !ok {
+			return out, ErrGroup
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,468))`, target); err != nil {
+			return out, err
+		}
+		tag, e := tx.Exec(ctx, `INSERT INTO dm_participants(room,account)
+     SELECT $1,$2 WHERE (SELECT count(*) FROM dm_participants WHERE account=$2)<32`, c.Room, target)
+		if e != nil {
+			return out, e
+		}
+		if tag.RowsAffected() != 1 {
+			return out, ErrGroup
+		}
+		out.Notify = []string{a, target}
+	case "remove", "revoke":
+		// Keep cancellation distinct from removal if the invite was just accepted.
+		tag, e := tx.Exec(ctx, `DELETE FROM dm_participants WHERE room=$1 AND account=$2 AND joined=$3`, c.Room, target, c.Action == "remove")
+		if e != nil {
+			return out, e
+		}
+		if tag.RowsAffected() != 1 {
+			return out, ErrGroup
+		}
+		out.Notify = ids
+		if c.Action == "revoke" {
+			out.Notify = []string{a, target}
+		}
+	case "transfer":
+		if len(pending) > 0 || !slices.Contains(ids, target) {
+			return out, ErrGroup
+		}
+		_, err = tx.Exec(ctx, `UPDATE dm_groups SET owner=$2 WHERE id=$1`, c.Room, target)
+		out.Notify = ids
+	case "rename":
+		name := strings.TrimSpace(c.Title)
+		if !validGroupTitle(name) {
+			return out, ErrGroup
+		}
+		_, err = tx.Exec(ctx, `UPDATE dm_groups SET title=$2 WHERE id=$1`, c.Room, name)
+		out.Notify = append(ids, pending...)
 	case "join":
 		if joined {
 			return out, nil
@@ -259,6 +336,11 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		if c.Before < 0 {
 			return out, ErrGroup
 		}
+		out.Owner = owner
+		out.Title = title
+		if a == owner {
+			out.Pending = pending
+		}
 		out.Members = ids
 		page, e := tx.Query(ctx, `SELECT id,author,body,sent_at FROM dm_group_messages WHERE room=$1 AND id>$2 AND ($3::bigint=0 OR id<$3) ORDER BY id DESC LIMIT 100`, c.Room, since, c.Before)
 		if e != nil {
@@ -276,4 +358,8 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		return out, ErrGroup
 	}
 	return out, err
+}
+
+func validGroupTitle(title string) bool {
+	return title != "" && utf8.RuneCountInString(title) <= 60 && !strings.ContainsAny(title, "\x00\r\n")
 }

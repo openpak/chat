@@ -254,6 +254,11 @@ func DeleteForAccount(ctx context.Context, pool *pgxpool.Pool, account string) (
 	if err != nil {
 		return 0, 0, err
 	}
+	// Serialize account removal with ownership transfers before deciding
+	// which groups must be closed. Lock groups in the same order for concurrent erasures.
+	if _, err := tx.Exec(ctx, `SELECT id FROM dm_groups WHERE id IN (SELECT room FROM dm_participants WHERE account=$1) ORDER BY id FOR UPDATE`, account); err != nil {
+		return 0, 0, err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM dm_groups WHERE owner=$1`, account); err != nil {
 		return 0, 0, err
 	}

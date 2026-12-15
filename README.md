@@ -96,6 +96,8 @@ A text send can include a positive reply_to ID. The original must be visible, un
 
 ### Private groups
 
-POST /internal/accounts/{account}/groups uses the existing internal key. Actions are list, create, join, leave, history, send, read and mute. Creation takes a title and two to nine distinct friend IDs. Up to 32 groups and invitations may occupy an account inbox. New tables are created at startup. No additional listeners or credentials are required.
+POST /internal/accounts/{account}/groups uses the existing internal key. Actions are list, create, join, decline, leave, close, history, send, read, mute, rename, invite, revoke, remove and transfer. Creation takes a title and two to nine distinct friend IDs. Up to 32 groups and invitations may occupy an account inbox. New tables are created at startup. No additional listeners or credentials are required.
 
 The service checks friendship and messaging permission in both directions. Each join records the latest message ID as a history boundary. Group operations lock the group row and recheck the caller against joined peers. History returns up to 100 lines newest first. Send accepts a 32-digit hex nonce and up to 8192 UTF-8 bytes. The notify list is internal. Do not return it to clients. Owner closure deletes the group. Leaving deletes the participant and their lines. Account erasure covers both.
+
+History includes owner and title. Only the owner receives pending account IDs. Owner actions use title for rename and target for invite, revoke, remove and transfer. Pending invitations count toward the ten-person limit. Revoke works only before acceptance. Removal deletes the participant’s messages. Transfer requires a joined recipient and no pending invitations. The former owner remains a member. Close, leave and decline enforce distinct membership states to reject stale controls. Update clients alongside the service because older clients use leave for all three.
