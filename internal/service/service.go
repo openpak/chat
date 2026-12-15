@@ -49,6 +49,29 @@ func (s *Service) Send(ctx context.Context, from, to, kind, body, dedupKey strin
 	return s.SendReply(ctx, from, to, kind, body, dedupKey, 0)
 }
 func (s *Service) SendReply(ctx context.Context, from, to, kind, body, dedupKey string, replyTo int64) (store.Message, bool, error) {
+	return s.SendFile(ctx, from, to, kind, body, dedupKey, replyTo, "", nil)
+}
+func (s *Service) SendFile(ctx context.Context, from, to, kind, body, dedupKey string, replyTo int64, filename string, attachment []byte) (store.Message, bool, error) {
+	if filename != "" || attachment != nil {
+		if kind != "" && kind != "text" {
+			return store.Message{}, false, store.ErrUnknownKind
+		}
+		ok, err := s.Core.MayTalk(ctx, from, to)
+		if err != nil {
+			return store.Message{}, false, err
+		}
+		if !ok {
+			return store.Message{}, false, ErrNotAllowed
+		}
+		file := Command{Action: "send", Filename: filename, Attachment: attachment}
+		if !s.limiter.allow("private-upload:"+from, 12, time.Now()) || file.validateAttachment() != nil {
+			return store.Message{}, false, ErrTooLarge
+		}
+		attachment = file.Attachment
+		if strings.TrimSpace(body) == "" {
+			body = filename
+		}
+	}
 	if replyTo < 0 || replyTo > 0 && kind != "" && kind != "text" {
 		return store.Message{}, false, store.ErrUnknownKind
 	}
@@ -71,7 +94,7 @@ func (s *Service) SendReply(ctx context.Context, from, to, kind, body, dedupKey 
 	if !ok {
 		return store.Message{}, false, ErrNotAllowed
 	}
-	m, duplicate, err := store.Insert(ctx, s.Store, from, to, kind, body, dedupKey, replyTo)
+	m, duplicate, err := store.Insert(ctx, s.Store, from, to, kind, body, dedupKey, replyTo, filename, attachment)
 	if err != nil {
 		return store.Message{}, false, err
 	}

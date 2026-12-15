@@ -246,3 +246,71 @@ func TestGroupMessageActions(t *testing.T) {
 		t.Fatal("deleted unread retained")
 	}
 }
+
+func TestPrivateAttachment(t *testing.T) {
+	server, core, _ := setup(t)
+	a, b, c := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+	core.friends = append(core.friends, [2]string{a, c}, [2]string{b, c})
+	s := server.Svc
+	ctx := context.Background()
+	send := func(name string) (int64, error) {
+		m, _, err := s.SendFile(ctx, a, b, "text", "", "file1", 0, name, []byte("private"))
+		return m.ID, err
+	}
+	if _, err := send("../bad.txt"); err == nil {
+		t.Fatal("unsafe name")
+	}
+	id, err := send("notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, e := send("other.txt"); e != nil || again != id {
+		t.Fatal("retry")
+	}
+	load := func(actor, op, target, room string, id int64, want bool) {
+		t.Helper()
+		r, e := s.Group(ctx, actor, service.GroupCommand{Action: op, Room: room, Target: target, Message: id})
+		if want && (e != nil || r.Filename != "notes.txt" || string(r.Attachment) != "private") || !want && (e != service.ErrGroup || len(r.Attachment) != 0) {
+			t.Fatalf("download %v: %v", want, e)
+		}
+	}
+	load(b, "download_dm", a, "", id, true)
+	load(c, "download_dm", a, "", id, false)
+	core.blocked = [][2]string{{a, b}}
+	load(b, "download_dm", a, "", id, false)
+	core.blocked = nil
+	if _, e := s.Change(ctx, a, b, id, "delete", ""); e != nil {
+		t.Fatal(e)
+	}
+	load(a, "download_dm", b, "", id, false)
+	var room string
+	cmd := func(actor, op string) service.GroupResult {
+		t.Helper()
+		in := service.GroupCommand{Action: op, Room: room, Title: "Files", Invite: []string{b, c}, Message: id}
+		if op == "send" {
+			in.Filename = "notes.txt"
+			in.Attachment = []byte("private")
+			in.Nonce = strings.Repeat("a", 32)
+		}
+		r, e := s.Group(ctx, actor, in)
+		if e != nil {
+			t.Fatal(op, e)
+		}
+		return r
+	}
+	room = cmd(a, "create").Room
+	cmd(b, "join")
+	cmd(a, "send")
+	page := cmd(b, "history")
+	if len(page.Attachment) != 0 || len(page.Messages) != 1 || page.Messages[0].Filename != "notes.txt" {
+		t.Fatal("metadata")
+	}
+	id = page.Messages[0].ID
+	load(b, "download", "", room, id, true)
+	cmd(c, "join")
+	load(c, "download", "", room, id, false)
+	cmd(b, "leave")
+	load(b, "download", "", room, id, false)
+	cmd(a, "delete")
+	load(a, "download", "", room, id, false)
+}

@@ -16,6 +16,9 @@ import (
 var ErrGroup = errors.New("group unavailable")
 
 type GroupCommand struct {
+	Filename   string `json:"filename,omitempty"`
+	Attachment []byte `json:"attachment,omitempty"`
+
 	Message int64    `json:"message,omitempty"`
 	ReplyTo int64    `json:"reply_to,omitempty"`
 	Emoji   string   `json:"emoji,omitempty"`
@@ -44,6 +47,7 @@ type groupSummary struct {
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 type groupLine struct {
+	Filename  string         `json:"filename,omitempty"`
 	Edited    bool           `json:"edited,omitempty"`
 	Deleted   bool           `json:"deleted,omitempty"`
 	Pinned    bool           `json:"pinned,omitempty"`
@@ -60,6 +64,9 @@ type groupLine struct {
 // Only the authenticated internal caller may see Notify. The gateway strips
 // it before responding. Never return other invitees to a pending participant.
 type GroupResult struct {
+	Filename   string `json:"filename,omitempty"`
+	Attachment []byte `json:"attachment,omitempty"`
+
 	Owner    string         `json:"owner,omitempty"`
 	Title    string         `json:"title,omitempty"`
 	Pending  []string       `json:"pending,omitempty"`
@@ -77,6 +84,33 @@ func (s *Service) Group(ctx context.Context, account string, c GroupCommand) (Gr
 	account = strings.ToLower(account)
 	if !uuidRE.MatchString(account) {
 		return out, ErrGroup
+	}
+	if c.Filename != "" || c.Attachment != nil {
+		file := Command{Action: c.Action, Filename: c.Filename, Attachment: c.Attachment}
+		if !s.limiter.allow("private-upload:"+account, 12, time.Now()) || file.validateAttachment() != nil {
+			return out, ErrGroup
+		}
+		c.Attachment = file.Attachment
+		if strings.TrimSpace(c.Body) == "" {
+			c.Body = c.Filename
+		}
+	}
+	if c.Action == "download_dm" {
+		if !uuidRE.MatchString(c.Target) || c.Target == account || c.Message <= 0 {
+			return out, ErrGroup
+		}
+		allowed, err := s.Core.MayTalk(ctx, account, c.Target)
+		if err != nil {
+			return out, err
+		}
+		if !allowed {
+			return out, ErrGroup
+		}
+		err = s.Store.QueryRow(ctx, `SELECT filename,attachment FROM messages WHERE id=$1 AND NOT deleted AND attachment IS NOT NULL AND ((from_account=$2 AND to_account=$3) OR (from_account=$3 AND to_account=$2))`, c.Message, account, c.Target).Scan(&out.Filename, &out.Attachment)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, ErrGroup
+		}
+		return out, err
 	}
 	if c.Action == "list" {
 		return s.groupList(ctx, account)
@@ -326,6 +360,11 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		}
 		_, err = tx.Exec(ctx, `UPDATE dm_participants SET joined=true,joined_after=last.n,seen=last.n FROM (SELECT COALESCE(max(id),0) n FROM dm_group_messages WHERE room=$1) last WHERE room=$1 AND account=$2`, c.Room, a)
 		out.Notify = ids
+	case "download":
+		err = tx.QueryRow(ctx, `SELECT filename,attachment FROM dm_group_messages WHERE id=$1 AND room=$2 AND id>$3 AND NOT deleted AND attachment IS NOT NULL`, c.Message, c.Room, since).Scan(&out.Filename, &out.Attachment)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, ErrGroup
+		}
 	case "send":
 		if !s.limiter.allow("group-send:"+a, 60, time.Now()) {
 			return out, ErrGroup
@@ -346,7 +385,7 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 				return out, ErrGroup
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce,reply_to) VALUES($1,$2,$3,$4,NULLIF($5::bigint,0)) ON CONFLICT(room,author,nonce) DO NOTHING`, c.Room, a, body, c.Nonce, c.ReplyTo)
+		tag, e := tx.Exec(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce,reply_to,filename,attachment) VALUES($1,$2,$3,$4,NULLIF($5::bigint,0),$6,$7) ON CONFLICT(room,author,nonce) DO NOTHING`, c.Room, a, body, c.Nonce, c.ReplyTo, c.Filename, c.Attachment)
 		if e != nil {
 			return out, e
 		}
@@ -370,7 +409,7 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		out.Members = ids
 		// Reply previews obey the same join boundary as the outer message.
 		// Never snapshot another member's text or return pre-join message IDs.
-		page, e := tx.Query(ctx, `SELECT m.edited,m.deleted,m.pinned,coalesce(parent.id,0),
+		page, e := tx.Query(ctx, `SELECT m.filename,m.edited,m.deleted,m.pinned,coalesce(parent.id,0),
     coalesce(left(parent.body,120),''),
     (SELECT jsonb_object_agg(t.emoji,t.n) FROM (SELECT emoji,count(*) n FROM dm_group_reactions WHERE message=m.id GROUP BY emoji) t),
     ARRAY(SELECT emoji FROM dm_group_reactions WHERE message=m.id AND account=$4 ORDER BY emoji),
@@ -431,7 +470,7 @@ func (s *Service) changeGroupLine(ctx context.Context, tx pgx.Tx, actor string, 
 			if _, err = tx.Exec(ctx, `DELETE FROM dm_group_reactions WHERE message=$1`, c.Message); err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET body='', deleted=true, edited=false, pinned=false, reply_to=NULL WHERE id=$1`, c.Message)
+			_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET body='',filename='',attachment=NULL, deleted=true, edited=false, pinned=false, reply_to=NULL WHERE id=$1`, c.Message)
 		}
 	case "pin", "unpin":
 		_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET pinned=$2 WHERE id=$1`, c.Message, c.Action == "pin")

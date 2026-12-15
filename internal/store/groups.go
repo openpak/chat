@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS dm_group_messages (
 CREATE INDEX IF NOT EXISTS dm_history ON dm_group_messages(room,id);
 
 ALTER TABLE dm_group_messages
+ ADD COLUMN IF NOT EXISTS filename TEXT NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS attachment BYTEA,
  ADD COLUMN IF NOT EXISTS edited boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false,

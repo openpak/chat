@@ -107,3 +107,7 @@ History includes owner and title. Only the owner receives pending account IDs. O
 At startup the existing database user adds message flags, a reply reference and the dm_group_reactions table. No new service, listener or credential is needed. Apply this release before the gateway. A rollback can keep these additive columns and the table.
 
 History accepts pins and a literal case-insensitive query up to 120 characters. Every page and reply preview enforces the requesting participant’s join boundary. Send accepts reply_to. Use message for edit, delete, pin, unpin, react and unreact. Only authors can edit or delete. A deletion keeps the nonce and message marker, clears text, removes reactions and unpins the message. Reactions are unique per message, account and supported emoji. Removing a participant also removes their reactions.
+
+### Private message attachments
+
+DM and group sends accept an optional filename and base64 attachment (one PNG, JPEG, UTF-8 TXT or LOG up to 1 MiB). Images are re-encoded. A blank caption defaults to the filename. History exposes the filename only. Use the authenticated group command `download` with room and message or `download_dm` with peer account in target and message. Only these responses include bytes. Each download rechecks interaction permissions and message scope, including the group join boundary. Caption edits retain the file. Deleting a message clears its attachment.

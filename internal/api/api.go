@@ -62,6 +62,7 @@ func jsonOut(w http.ResponseWriter, code int, v any) {
 }
 
 type messageJSON struct {
+	Filename          string `json:"filename,omitempty"`
 	ReplyTo           int64  `json:"reply_to,omitempty"`
 	Pinned            bool   `json:"pinned,omitempty"`
 	Unread            bool   `json:"unread,omitempty"`
@@ -79,7 +80,7 @@ type messageJSON struct {
 }
 
 func messageOf(m store.Message) messageJSON {
-	return messageJSON{ReplyTo: m.ReplyTo, Pinned: m.Pinned, Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
+	return messageJSON{Filename: m.Filename, ReplyTo: m.ReplyTo, Pinned: m.Pinned, Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
 }
 
 func failWith(w http.ResponseWriter, err error) {
@@ -133,16 +134,18 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Body     string `json:"body"`
-		Kind     string `json:"kind"`
-		DedupKey string `json:"dedup_key"`
-		ReplyTo  int64  `json:"reply_to"`
+		Filename   string `json:"filename,omitempty"`
+		Attachment []byte `json:"attachment,omitempty"`
+		Body       string `json:"body"`
+		Kind       string `json:"kind"`
+		DedupKey   string `json:"dedup_key"`
+		ReplyTo    int64  `json:"reply_to"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, service.MaxBodyBytes+1024)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&in); err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	m, dup, err := s.Svc.SendReply(r.Context(), r.PathValue("account"), r.PathValue("peer"), in.Kind, in.Body, in.DedupKey, in.ReplyTo)
+	m, dup, err := s.Svc.SendFile(r.Context(), r.PathValue("account"), r.PathValue("peer"), in.Kind, in.Body, in.DedupKey, in.ReplyTo, in.Filename, in.Attachment)
 	if err != nil {
 		failWith(w, err)
 		return
@@ -179,7 +182,7 @@ func (s *Server) eraseAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Action, Value string }
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, service.MaxBodyBytes+1024)).Decode(&in) != nil {
+	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&in) != nil {
 		jsonOut(w, 400, map[string]string{"error": "invalid change"})
 		return
 	}
@@ -206,7 +209,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) groups(w http.ResponseWriter, r *http.Request) {
 	var c service.GroupCommand
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&c) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&c) != nil {
 		jsonOut(w, 400, map[string]string{"error": "invalid command"})
 		return
 	}
