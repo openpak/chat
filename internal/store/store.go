@@ -7,6 +7,8 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -309,6 +311,32 @@ func lockPair(ctx context.Context, p *pgxpool.Pool, a, b string) (pgx.Tx, error)
 	return tx, nil
 }
 
+const ReactionLimit = 20
+
+// One space-delimited set in each existing reaction column. The approved
+// Unicode sequences never contain spaces. Only mutate under lockPair.
+func reactionSet(mine, other, action, value string) (string, error) {
+	values := strings.Fields(mine)
+	switch action {
+	case "react_add":
+		if !slices.Contains(values, value) {
+			values = append(values, value)
+		}
+	case "react_remove":
+		values = slices.DeleteFunc(values, func(item string) bool { return item == value })
+	default: // Original replace/clear command.
+		values = strings.Fields(value)
+	}
+	seen := map[string]bool{}
+	for _, item := range append(strings.Fields(other), values...) {
+		seen[item] = true
+	}
+	if len(seen) > ReactionLimit {
+		return "", ErrUnknownKind
+	}
+	return strings.Join(values, " "), nil
+}
+
 // Preserve the dedup key on deletion so a late retry can't recreate a DM.
 func Change(ctx context.Context, p *pgxpool.Pool, a, b string, id int64, action, value string) (Message, error) {
 	tx, err := lockPair(ctx, p, a, b)
@@ -317,6 +345,23 @@ func Change(ctx context.Context, p *pgxpool.Pool, a, b string, id int64, action,
 	}
 	defer tx.Rollback(ctx)
 	var m Message
+	if action == "react" || action == "react_add" || action == "react_remove" {
+		var mine, other string
+		err = tx.QueryRow(ctx, `SELECT CASE WHEN from_account=$1 THEN sender_reaction ELSE recipient_reaction END,
+ CASE WHEN from_account=$1 THEN recipient_reaction ELSE sender_reaction END FROM messages
+ WHERE id=$3 AND kind='text' AND NOT deleted AND ((from_account=$1 AND to_account=$2) OR (from_account=$2 AND to_account=$1))`, a, b, id).Scan(&mine, &other)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return m, ErrNotFound
+		}
+		if err != nil {
+			return m, err
+		}
+		value, err = reactionSet(mine, other, action, value)
+		if err != nil {
+			return m, err
+		}
+		action = "react"
+	}
 	err = tx.QueryRow(ctx, `UPDATE messages SET revision=nextval('messages_id_seq'),
  pinned=CASE WHEN $4='pin' THEN true WHEN $4 IN ('delete','unpin') THEN false ELSE pinned END,
  reply_to=CASE WHEN $4='delete' THEN 0 ELSE reply_to END,

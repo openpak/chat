@@ -212,6 +212,21 @@ func TestGroupMessageActions(t *testing.T) {
 	cmd(b, "edit", id, "no", false)
 	cmd(b, "delete", id, "", false)
 	cmd(b, "react", id, "bad", false)
+	cmd(b, "react", id, "😀😀", false)
+	for _, r := range []rune("😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏😐😑😒") {
+		cmd(b, "react", id, string(r), true)
+	}
+	cmd(b, "react", id, "👩🏽‍💻", true)
+	cmd(b, "react", id, "🎮", false)
+	cmd(a, "react", id, "👩🏽‍💻", true)
+	if cmd(a, "history", 0, "", true).Messages[0].Reactions["👩🏽‍💻"] != 2 {
+		t.Fatal("missing shared reaction")
+	}
+	cmd(a, "unreact", id, "👩🏽‍💻", true)
+	cmd(b, "unreact", id, "👩🏽‍💻", true)
+	for _, r := range []rune("😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏😐😑😒") {
+		cmd(b, "unreact", id, string(r), true)
+	}
 	cmd(b, "react", id, "👍", true)
 	cmd(b, "react", id, "👍", true)
 	cmd(a, "react", id, "👍", true)

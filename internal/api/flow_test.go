@@ -374,6 +374,30 @@ func TestMessageChanges(t *testing.T) {
 	call(a, b, path, edit, 200)
 	call(a, b, path, `{"action":"react","value":"👍"}`, 200)
 	call(b, a, path, `{"action":"react","value":"❤️"}`, 200)
+	call(a, b, path, `{"action":"react_add","value":"👍🔥"}`, 400)
+	call(a, b, path, `{"action":"react_remove","value":""}`, 400)
+	for range 2 {
+		result := call(a, b, path, `{"action":"react_add","value":"👩🏽‍💻"}`, 200)
+		if !strings.Contains(result, `"sender_reactions":["👍","👩🏽‍💻"]`) || !strings.Contains(result, `"sender_reaction":"👍"`) {
+			t.Fatal(result)
+		}
+	}
+	for range 2 {
+		result := call(a, b, path, `{"action":"react_remove","value":"👩🏽‍💻"}`, 200)
+		if strings.Contains(result, "👩🏽‍💻") || !strings.Contains(result, `"recipient_reactions":["❤️"]`) {
+			t.Fatal(result)
+		}
+	}
+	for i, r := range []rune("😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏😐😑😒") {
+		want := 200
+		if i == 18 {
+			want = 400
+		}
+		call(a, b, path, fmt.Sprintf(`{"action":"react_add","value":"%s"}`, string(r)), want)
+	}
+	call(b, a, path, `{"action":"react_add","value":"😀"}`, 200)
+	call(b, a, path, `{"action":"react_remove","value":"😀"}`, 200)
+	call(a, b, path, `{"action":"react","value":"👍"}`, 200)
 	cursor := fmt.Sprintf("?after=%d", later.ID)
 	got := call(b, a, cursor+"&sync=1", "", 200)
 	for _, key := range []string{"👍", "❤️", `"edited":true`, `"body":"after"`} {
@@ -387,6 +411,7 @@ func TestMessageChanges(t *testing.T) {
 	core.friends = nil
 	call(a, b, path, edit, 403)
 	call(b, a, path, `{"action":"react","value":"👍"}`, 403)
+	call(b, a, path, `{"action":"react_add","value":"🎮"}`, 403)
 	call(a, b, path, del, 200)
 	core.friends = [][2]string{{a, b}}
 	call(a, b, path, edit, 404)

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"openpak/chat/internal/service"
 	"openpak/chat/internal/store"
@@ -62,25 +63,29 @@ func jsonOut(w http.ResponseWriter, code int, v any) {
 }
 
 type messageJSON struct {
-	Filename          string `json:"filename,omitempty"`
-	ReplyTo           int64  `json:"reply_to,omitempty"`
-	Pinned            bool   `json:"pinned,omitempty"`
-	Unread            bool   `json:"unread,omitempty"`
-	Revision          int64  `json:"revision,omitempty"`
-	Edited            bool   `json:"edited,omitempty"`
-	Deleted           bool   `json:"deleted,omitempty"`
-	SenderReaction    string `json:"sender_reaction,omitempty"`
-	RecipientReaction string `json:"recipient_reaction,omitempty"`
-	ID                int64  `json:"id"`
-	From              string `json:"from_account"`
-	To                string `json:"to_account"`
-	Kind              string `json:"kind"`
-	Body              string `json:"body"`
-	SentAtUnix        int64  `json:"sent_at_unix"`
+	Filename           string   `json:"filename,omitempty"`
+	ReplyTo            int64    `json:"reply_to,omitempty"`
+	Pinned             bool     `json:"pinned,omitempty"`
+	Unread             bool     `json:"unread,omitempty"`
+	Revision           int64    `json:"revision,omitempty"`
+	Edited             bool     `json:"edited,omitempty"`
+	Deleted            bool     `json:"deleted,omitempty"`
+	SenderReactions    []string `json:"sender_reactions,omitempty"`
+	RecipientReactions []string `json:"recipient_reactions,omitempty"`
+	SenderReaction     string   `json:"sender_reaction,omitempty"`
+	RecipientReaction  string   `json:"recipient_reaction,omitempty"`
+	ID                 int64    `json:"id"`
+	From               string   `json:"from_account"`
+	To                 string   `json:"to_account"`
+	Kind               string   `json:"kind"`
+	Body               string   `json:"body"`
+	SentAtUnix         int64    `json:"sent_at_unix"`
 }
 
 func messageOf(m store.Message) messageJSON {
-	return messageJSON{Filename: m.Filename, ReplyTo: m.ReplyTo, Pinned: m.Pinned, Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
+	sender, _, _ := strings.Cut(m.SenderReaction, " ")
+	recipient, _, _ := strings.Cut(m.RecipientReaction, " ")
+	return messageJSON{SenderReactions: strings.Fields(m.SenderReaction), RecipientReactions: strings.Fields(m.RecipientReaction), Filename: m.Filename, ReplyTo: m.ReplyTo, Pinned: m.Pinned, Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: sender, RecipientReaction: recipient, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
 }
 
 func failWith(w http.ResponseWriter, err error) {

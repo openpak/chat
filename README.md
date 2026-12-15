@@ -88,7 +88,7 @@ Community mute and unmute accept scope channel (default), category or app. Categ
 
 ### Direct message changes
 
-The internal POST /internal/accounts/{account}/messages/{peer}/{id} accepts action and value. Only a text sender may edit or delete. Either friend may react with 👍, ❤️, 😂, 🎉, 😢 or 👀, or clear their selection with an empty value. Deletion clears content and reactions, retaining the ID and deduplication key until erasure. It remains available to the sender after friendship ends. A deletion cannot be edited or reacted to.
+The internal POST /internal/accounts/{account}/messages/{peer}/{id} accepts action and value. Only a text sender may edit or delete. Either friend can use `react_add` and `react_remove` with a single emoji. The legacy `react` command replaces the participant’s set or clears it with an empty value. Deletion clears content and reactions, retaining the ID and deduplication key until erasure. It remains available to the sender after friendship ends. A deletion cannot be edited or reacted to.
 
 Request history with sync=1 and an after revision for changes. Merge by ID and advance only from the ordered history response. The default history cursor remains the message ID. The service serializes writes per pair and applies additive columns at startup. Community schema setup runs only with both Pakka settings configured.
 
@@ -113,3 +113,9 @@ History accepts pins and a literal case-insensitive query up to 120 characters. 
 ### Private message attachments
 
 DM and group sends accept an optional filename and base64 attachment (one PNG, JPEG, UTF-8 TXT or LOG up to 1 MiB). Images are re-encoded. A blank caption defaults to the filename. History exposes the filename only. Use the authenticated group command `download` with room and message or `download_dm` with peer account in target and message. Only these responses include bytes. Each download rechecks interaction permissions and message scope, including the group join boundary. Caption edits retain the file. Deleting a message clears its attachment.
+
+### Private reaction compatibility
+
+DM and group messages accept up to 20 distinct fully qualified Unicode Emoji 17.0 sequences. At capacity, joining existing reactions remains possible. `internal/service/emoji.txt` contains the fully qualified glyph column in order from [emoji-test.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt), under the included Unicode License V3.
+
+The conversation lock protects a space-delimited set in each existing DM reaction column. JSON arrays `sender_reactions` and `recipient_reactions` expose the sets. Singular fields retain the first selection. Group commands remain `react` and `unreact`. Deploy chat before the gateway. Rolling back chat can expose the whole space-delimited set as a single string to older clients.

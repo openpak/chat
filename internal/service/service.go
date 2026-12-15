@@ -156,10 +156,8 @@ func (s *Service) Change(ctx context.Context, a, b string, id int64, action, val
 		if len(value) > MaxBodyBytes {
 			return store.Message{}, ErrTooLarge
 		}
-	case "react":
-		switch value {
-		case "", "👍", "❤️", "😂", "🎉", "😢", "👀":
-		default:
+	case "react", "react_add", "react_remove":
+		if !(action == "react" && value == "") && !allowedReactions[value] {
 			return store.Message{}, store.ErrUnknownKind
 		}
 	case "pin", "unpin", "delete":

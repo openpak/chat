@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"openpak/chat/internal/store"
 )
 
 var ErrGroup = errors.New("group unavailable")
@@ -478,12 +479,19 @@ func (s *Service) changeGroupLine(ctx context.Context, tx pgx.Tx, actor string, 
 	case "pin", "unpin":
 		_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET pinned=$2 WHERE id=$1`, c.Message, c.Action == "pin")
 	case "react", "unreact":
-		switch c.Emoji {
-		case "👍", "❤️", "😂", "🎉", "😢", "👀":
-		default:
+		if !allowedReactions[c.Emoji] {
 			return ErrGroup
 		}
 		if c.Action == "react" {
+			// The room lock serializes the count and insertion. At capacity,
+			// others can still join any existing reaction.
+			var allowed bool
+			if err = tx.QueryRow(ctx, `SELECT count(DISTINCT emoji)<$3 OR count(*) FILTER(WHERE emoji=$2)>0 FROM dm_group_reactions WHERE message=$1`, c.Message, c.Emoji, store.ReactionLimit).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrGroup
+			}
 			_, err = tx.Exec(ctx, `INSERT INTO dm_group_reactions(message,room,account,emoji) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, c.Message, c.Room, actor, c.Emoji)
 		} else {
 			_, err = tx.Exec(ctx, `DELETE FROM dm_group_reactions WHERE message=$1 AND account=$2 AND emoji=$3`, c.Message, actor, c.Emoji)
