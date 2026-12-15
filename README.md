@@ -18,6 +18,8 @@ OpenPak's Chat Server.
 | Internal HTTP | Website and phone: conversations, history, send, account erasure (`X-Internal-Key`) |
 | gRPC `openpak.chat.v1.Chat` | Console adapters: `SendMessage`, `GetMessage`, `ListMessages`, `ListConversations` |
 
+Group sends return an internal message ID for private mentions. See the [group receipt contract](docs/protocol.md#group-send-receipts).
+
 ## Run
 
 ```sh

@@ -64,6 +64,8 @@ type groupLine struct {
 // Only the authenticated internal caller may see Notify. The gateway strips
 // it before responding. Never return other invitees to a pending participant.
 type GroupResult struct {
+	// Internal receipt for a newly committed send. No receipt on nonce replay.
+	Stored     int64  `json:"stored,omitempty"`
 	Filename   string `json:"filename,omitempty"`
 	Attachment []byte `json:"attachment,omitempty"`
 
@@ -385,13 +387,14 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 				return out, ErrGroup
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce,reply_to,filename,attachment) VALUES($1,$2,$3,$4,NULLIF($5::bigint,0),$6,$7) ON CONFLICT(room,author,nonce) DO NOTHING`, c.Room, a, body, c.Nonce, c.ReplyTo, c.Filename, c.Attachment)
+		e := tx.QueryRow(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce,reply_to,filename,attachment) VALUES($1,$2,$3,$4,NULLIF($5::bigint,0),$6,$7) ON CONFLICT(room,author,nonce) DO NOTHING RETURNING id`, c.Room, a, body, c.Nonce, c.ReplyTo, c.Filename, c.Attachment).Scan(&out.Stored)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return out, nil
+		}
 		if e != nil {
 			return out, e
 		}
-		if tag.RowsAffected() > 0 {
-			out.Notify = ids
-		}
+		out.Notify = ids
 	case "edit", "delete", "pin", "unpin", "react", "unreact":
 		if err = s.changeGroupLine(ctx, tx, a, c, since); err != nil {
 			return out, err

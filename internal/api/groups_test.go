@@ -186,8 +186,14 @@ func TestGroupMessageActions(t *testing.T) {
 	room = cmd(a, "create", 0, "", true).Room
 	defer func() { cmd(a, "close", 0, "", true) }()
 	cmd(b, "join", 0, "", true)
-	cmd(a, "send", 0, "First", true)
+	first := cmd(a, "send", 0, "First", true)
 	id := cmd(b, "history", 0, "", true).Messages[0].ID
+	if first.Stored != id || id == 0 || len(first.Notify) != 2 {
+		t.Fatal("missing receipt or wrong audience", first)
+	}
+	if retry := cmd(a, "send", 0, "Altered @handle", true); retry.Stored != 0 || len(retry.Notify) != 0 {
+		t.Fatal("duplicate send delivered again", retry)
+	}
 	cmd(c, "join", 0, "", true)
 	firstRoom := room
 	room = cmd(a, "create", 0, "", true).Room

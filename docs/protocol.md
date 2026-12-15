@@ -164,3 +164,7 @@ returns the newest public bulletins in announcements.
 
 A general member view grant cannot expose a private channel. Use a named
 role or individual exception for restricted access.
+
+## Group send receipts
+
+A successful internal group send includes `stored` with the inserted numeric message ID and `notify` with joined account IDs. Pending members are excluded. A nonce replay returns neither field. The website consumes these fields internally and omits them from the client response. Fetch the message again through authorized history before showing a mention preview. The receipt grants no access.
