@@ -119,3 +119,5 @@ DM and group sends accept an optional filename and base64 attachment (one PNG, J
 DM and group messages accept up to 20 distinct fully qualified Unicode Emoji 17.0 sequences. At capacity, joining existing reactions remains possible. `internal/service/emoji.txt` contains the fully qualified glyph column in order from [emoji-test.txt](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt), under the included Unicode License V3.
 
 The conversation lock protects a space-delimited set in each existing DM reaction column. JSON arrays `sender_reactions` and `recipient_reactions` expose the sets. Singular fields retain the first selection. Group commands remain `react` and `unreact`. Deploy chat before the gateway. Rolling back chat can expose the whole space-delimited set as a single string to older clients.
+
+The authenticated website may set X-Community-Enroll to member on channel list requests. New accounts start without privileged roles. The header must come from the trusted gateway. A JSON command cannot enable enrollment. See [deployment](docs/deploy.md#community-pilot).

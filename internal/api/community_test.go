@@ -34,6 +34,22 @@ func TestCommunity(t *testing.T) {
 		}
 		return v
 	}
+	newcomer := "44444444-4444-4444-4444-444444444444"
+	call(newcomer, service.Command{}, true)
+	call(newcomer, service.Command{Enroll: true, Action: "send"}, true)
+	initial := call(newcomer, service.Command{Enroll: true, Action: "list", Role: "admin"}, false)
+	if len(initial.Roles) != 0 {
+		t.Fatal("role escalation")
+	}
+	for _, channel := range initial.Channels {
+		if channel.Private {
+			t.Fatal("private channel disclosed")
+		}
+	}
+	call(newcomer, service.Command{Channel: "logs"}, true)
+	if len(call(a, service.Command{Enroll: true}, false).Roles) != 1 {
+		t.Fatal("existing roles reset")
+	}
 	call(a, service.Command{Channel: "development"}, false)
 	call(b, service.Command{Action: "activity", Channel: "logs"}, true)
 	dev := call(a, service.Command{Action: "activity", Channel: "logs"}, false)

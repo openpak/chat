@@ -19,6 +19,7 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": "invalid command"})
 		return
 	}
+	c.Enroll = r.Header.Get("X-Community-Enroll") == "member"
 	v, err := s.Svc.Community(r.Context(), r.PathValue("account"), c)
 	if errors.Is(err, service.ErrCommunity) {
 		jsonOut(w, 403, map[string]string{"error": "action unavailable"})

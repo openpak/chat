@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	Enroll     bool   `json:"-"` // Set only by the authenticated website proxy.
 	Filename   string `json:"filename"`
 	Attachment []byte `json:"attachment"`
 	Event      string `json:"event"`
@@ -112,7 +113,7 @@ func validRole(role string) bool {
 
 var ErrCommunity = errors.New("community action unavailable")
 
-// Membership is provisioned out of band for the pilot. Serialise changes per
+// Serialise changes per
 // member and lock the parent post when competing for the last room slot.
 func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot, error) {
 	var v Snapshot
@@ -128,6 +129,12 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		return v, err
 	}
 	defer tx.Rollback(ctx)
+	if c.Enroll && (c.Action == "" || c.Action == "list") {
+		// No roles from the request. Never reset sanctions, grants or preferences.
+		if _, err = tx.Exec(ctx, `INSERT INTO community_members(account,roles) VALUES($1,'{}') ON CONFLICT (account) DO NOTHING`, id); err != nil {
+			return v, err
+		}
+	}
 	var restricted bool
 	var mutes []string
 	err = tx.QueryRow(ctx, `SELECT roles,muted_scopes,coalesce(restricted_until>now(),false) FROM community_members WHERE account=$1 FOR UPDATE`, id).Scan(&v.Roles, &mutes, &restricted)

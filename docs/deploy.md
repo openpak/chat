@@ -34,7 +34,7 @@ origin without a trailing slash and CHAT_PAKKA_KEY to that key. Keep it
 distinct from the website's internal key. Omit either value to disable Community
 and its worker. Do not mix pilot and non-pilot replicas.
 
-Membership is explicit. Provision test UUIDs in community_members(account, roles).
+For invitation-only membership, provision test UUIDs in community_members(account, roles).
 The default role array is empty. Provision the first admin out of band with
 the admin role. Only enrolled accounts can access channels. The website also
 checks eligibility on each request. Use the website to grant developer, tester,
@@ -85,3 +85,5 @@ disable writes. Reusing the internal API key disables this endpoint too.
 Verify a second staff account can approve a test bulletin and that retrying
 the same revision leaves a single entry. Clear the publish key and restart
 to revoke writes. Existing bulletins remain readable.
+
+With COMMUNITY_OPEN_ENROLLMENT=1 on the website, the first eligible list request creates ordinary membership transactionally. Existing sanctions and roles survive. Keep the chat API private and accept only trusted internal authentication. Turn off open enrollment at the gateway to return to its explicit account list.
