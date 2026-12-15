@@ -161,3 +161,88 @@ func TestGroupLastPlace(t *testing.T) {
 		t.Fatalf("last place wins=%d invitations=%d err=%v", wins, len(h.Pending), err)
 	}
 }
+
+func TestGroupMessageActions(t *testing.T) {
+	server, core, _ := setup(t)
+	a, b, c := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+	core.friends = append(core.friends, [2]string{a, c}, [2]string{b, c})
+	var room string
+	cmd := func(actor, op string, id int64, body string, ok bool) service.GroupResult {
+		t.Helper()
+		req := service.GroupCommand{Action: op, Room: room, Title: "Race", Invite: []string{b, c}, Body: body, Nonce: strings.Repeat("b", 32), Message: id, Emoji: body}
+		if op == "send" {
+			req.ReplyTo = id
+		}
+		if op == "history" {
+			req.Pins = id != 0
+			req.Query = body
+		}
+		res, err := server.Svc.Group(context.Background(), actor, req)
+		if ok && err != nil || !ok && err != service.ErrGroup {
+			t.Fatalf("%s allow=%v: %v", op, ok, err)
+		}
+		return res
+	}
+	room = cmd(a, "create", 0, "", true).Room
+	defer func() { cmd(a, "close", 0, "", true) }()
+	cmd(b, "join", 0, "", true)
+	cmd(a, "send", 0, "First", true)
+	id := cmd(b, "history", 0, "", true).Messages[0].ID
+	cmd(c, "join", 0, "", true)
+	firstRoom := room
+	room = cmd(a, "create", 0, "", true).Room
+	cmd(b, "join", 0, "", true)
+	cmd(a, "edit", id, "cross room", false)
+	cmd(a, "send", id, "cross room", false)
+	cmd(b, "react", id, "👍", false)
+	cmd(a, "close", 0, "", true)
+	room = firstRoom
+	if len(cmd(c, "history", 0, "First", true).Messages) > 0 {
+		t.Fatal("pre-join search leak")
+	}
+	cmd(c, "send", id, "hidden", false)
+	cmd(c, "pin", id, "", false)
+	cmd(c, "react", id, "👍", false)
+	cmd(b, "edit", id, "no", false)
+	cmd(b, "delete", id, "", false)
+	cmd(b, "react", id, "bad", false)
+	cmd(b, "react", id, "👍", true)
+	cmd(b, "react", id, "👍", true)
+	cmd(a, "react", id, "👍", true)
+	cmd(b, "react", id, "🎉", true)
+	cmd(b, "pin", id, "", true)
+	if len(cmd(c, "history", 1, "", true).Messages) != 0 {
+		t.Fatal("pre-join pin leaked")
+	}
+	pin := cmd(b, "history", 1, "", true).Messages[0]
+	if !pin.Pinned || pin.Reactions["👍"] != 2 || len(pin.Mine) != 2 {
+		t.Fatal(pin)
+	}
+	cmd(b, "unreact", id, "👍", true)
+	cmd(b, "send", id, "reply", true)
+	cmd(a, "edit", id, "Updated", true)
+	if got := cmd(c, "history", 0, "", true).Messages; len(got) != 1 || got[0].ReplyTo != 0 || got[0].Preview != "" {
+		t.Fatal("hidden parent", got)
+	}
+	got := cmd(b, "history", 0, "", true).Messages
+	if got[0].Preview != "Updated" || got[0].ReplyTo != id || !got[1].Edited || got[1].Reactions["👍"] != 1 {
+		t.Fatal(got)
+	}
+	if len(cmd(b, "history", 0, "UPDAT", true).Messages) != 1 {
+		t.Fatal("search")
+	}
+	core.blocked = [][2]string{{a, b}}
+	cmd(b, "react", id, "🎉", false)
+	cmd(b, "history", 1, "", false)
+	core.blocked = nil
+	cmd(a, "delete", id, "", true)
+	cmd(a, "edit", id, "restore", false)
+	cmd(a, "send", 0, "First", true)
+	got = cmd(b, "history", 0, "", true).Messages
+	if len(got) != 2 || got[0].Preview != "" || !got[1].Deleted || got[1].Body != "" || len(got[1].Reactions) != 0 || len(cmd(b, "history", 1, "", true).Messages) != 0 {
+		t.Fatal(got)
+	}
+	if cmd(b, "list", 0, "", true).Groups[0].Unread != 0 {
+		t.Fatal("deleted unread retained")
+	}
+}

@@ -101,3 +101,9 @@ POST /internal/accounts/{account}/groups uses the existing internal key. Actions
 The service checks friendship and messaging permission in both directions. Each join records the latest message ID as a history boundary. Group operations lock the group row and recheck the caller against joined peers. History returns up to 100 lines newest first. Send accepts a 32-digit hex nonce and up to 8192 UTF-8 bytes. The notify list is internal. Do not return it to clients. Owner closure deletes the group. Leaving deletes the participant and their lines. Account erasure covers both.
 
 History includes owner and title. Only the owner receives pending account IDs. Owner actions use title for rename and target for invite, revoke, remove and transfer. Pending invitations count toward the ten-person limit. Revoke works only before acceptance. Removal deletes the participant’s messages. Transfer requires a joined recipient and no pending invitations. The former owner remains a member. Close, leave and decline enforce distinct membership states to reject stale controls. Update clients alongside the service because older clients use leave for all three.
+
+### Group message actions
+
+At startup the existing database user adds message flags, a reply reference and the dm_group_reactions table. No new service, listener or credential is needed. Apply this release before the gateway. A rollback can keep these additive columns and the table.
+
+History accepts pins and a literal case-insensitive query up to 120 characters. Every page and reply preview enforces the requesting participant’s join boundary. Send accepts reply_to. Use message for edit, delete, pin, unpin, react and unreact. Only authors can edit or delete. A deletion keeps the nonce and message marker, clears text, removes reactions and unpins the message. Reactions are unique per message, account and supported emoji. Removing a participant also removes their reactions.

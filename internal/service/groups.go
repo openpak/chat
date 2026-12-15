@@ -16,6 +16,11 @@ import (
 var ErrGroup = errors.New("group unavailable")
 
 type GroupCommand struct {
+	Message int64    `json:"message,omitempty"`
+	ReplyTo int64    `json:"reply_to,omitempty"`
+	Emoji   string   `json:"emoji,omitempty"`
+	Pins    bool     `json:"pins,omitempty"`
+	Query   string   `json:"query,omitempty"`
 	Target  string   `json:"target,omitempty"`
 	Action  string   `json:"action"`
 	Room    string   `json:"room"`
@@ -39,10 +44,17 @@ type groupSummary struct {
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 type groupLine struct {
-	ID     int64     `json:"id"`
-	Author string    `json:"author"`
-	Body   string    `json:"body"`
-	At     time.Time `json:"at"`
+	Edited    bool           `json:"edited,omitempty"`
+	Deleted   bool           `json:"deleted,omitempty"`
+	Pinned    bool           `json:"pinned,omitempty"`
+	ReplyTo   int64          `json:"reply_to,omitempty"`
+	Preview   string         `json:"preview,omitempty"`
+	Reactions map[string]int `json:"reactions,omitempty"`
+	Mine      []string       `json:"mine,omitempty"`
+	ID        int64          `json:"id"`
+	Author    string         `json:"author"`
+	Body      string         `json:"body"`
+	At        time.Time      `json:"at"`
 }
 
 // Only the authenticated internal caller may see Notify. The gateway strips
@@ -95,7 +107,7 @@ func (s *Service) groupList(ctx context.Context, a string) (GroupResult, error) 
 	var participants [][]string
 	rows, err := s.Store.Query(ctx, `SELECT g.id,g.owner,g.title,p.joined,p.muted,
  (SELECT COALESCE(max(m.id),0) FROM dm_group_messages m WHERE m.room=g.id AND m.id>p.joined_after AND p.joined),
- (SELECT count(*) FROM dm_group_messages m WHERE m.room=g.id AND m.author<>$1 AND m.id>p.seen AND p.joined),
+ (SELECT count(*) FROM dm_group_messages m WHERE m.room=g.id AND m.author<>$1 AND NOT m.deleted AND m.id>p.seen AND p.joined),
  ARRAY(SELECT q.account::text FROM dm_participants q WHERE q.room=p.room AND q.joined AND q.account<>$1 AND (p.joined OR q.account=g.owner))
  FROM dm_participants p JOIN dm_groups g ON g.id=p.room WHERE p.account=$1 ORDER BY g.created_at DESC`, a)
 	if err != nil {
@@ -325,15 +337,29 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		if _, e := hex.DecodeString(c.Nonce); e != nil {
 			return out, ErrGroup
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce) VALUES($1,$2,$3,$4) ON CONFLICT(room,author,nonce) DO NOTHING`, c.Room, a, body, c.Nonce)
+		if c.ReplyTo != 0 {
+			var visible bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM dm_group_messages WHERE room=$1 AND id=$2 AND id>$3 AND NOT deleted)`, c.Room, c.ReplyTo, since).Scan(&visible); err != nil {
+				return out, err
+			}
+			if !visible {
+				return out, ErrGroup
+			}
+		}
+		tag, e := tx.Exec(ctx, `INSERT INTO dm_group_messages(room,author,body,nonce,reply_to) VALUES($1,$2,$3,$4,NULLIF($5::bigint,0)) ON CONFLICT(room,author,nonce) DO NOTHING`, c.Room, a, body, c.Nonce, c.ReplyTo)
 		if e != nil {
 			return out, e
 		}
 		if tag.RowsAffected() > 0 {
 			out.Notify = ids
 		}
+	case "edit", "delete", "pin", "unpin", "react", "unreact":
+		if err = s.changeGroupLine(ctx, tx, a, c, since); err != nil {
+			return out, err
+		}
+		out.Notify = ids
 	case "history":
-		if c.Before < 0 {
+		if c.Before < 0 || utf8.RuneCountInString(c.Query) > 120 || strings.ContainsRune(c.Query, 0) {
 			return out, ErrGroup
 		}
 		out.Owner = owner
@@ -342,7 +368,19 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 			out.Pending = pending
 		}
 		out.Members = ids
-		page, e := tx.Query(ctx, `SELECT id,author,body,sent_at FROM dm_group_messages WHERE room=$1 AND id>$2 AND ($3::bigint=0 OR id<$3) ORDER BY id DESC LIMIT 100`, c.Room, since, c.Before)
+		// Reply previews obey the same join boundary as the outer message.
+		// Never snapshot another member's text or return pre-join message IDs.
+		page, e := tx.Query(ctx, `SELECT m.edited,m.deleted,m.pinned,coalesce(parent.id,0),
+    coalesce(left(parent.body,120),''),
+    (SELECT jsonb_object_agg(t.emoji,t.n) FROM (SELECT emoji,count(*) n FROM dm_group_reactions WHERE message=m.id GROUP BY emoji) t),
+    ARRAY(SELECT emoji FROM dm_group_reactions WHERE message=m.id AND account=$4 ORDER BY emoji),
+    m.id,m.author,m.body,m.sent_at
+   FROM dm_group_messages m LEFT JOIN dm_group_messages parent
+     ON parent.id=m.reply_to AND parent.room=m.room AND parent.id>$2
+   WHERE m.room=$1 AND m.id>$2 AND ($3::bigint=0 OR m.id<$3)
+     AND (NOT $5::boolean OR m.pinned)
+     AND ($6::text='' OR (NOT m.deleted AND strpos(lower(m.body),lower($6))>0))
+   ORDER BY m.id DESC LIMIT 100`, c.Room, since, c.Before, a, c.Pins, strings.TrimSpace(c.Query))
 		if e != nil {
 			return out, e
 		}
@@ -351,7 +389,7 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 		if c.Through < 1 {
 			return out, ErrGroup
 		}
-		_, err = tx.Exec(ctx, `UPDATE dm_participants SET seen=greatest(seen,$3) WHERE room=$1 AND account=$2 AND EXISTS(SELECT 1 FROM dm_group_messages WHERE room=$1 AND id=$3)`, c.Room, a, c.Through)
+		_, err = tx.Exec(ctx, `UPDATE dm_participants SET seen=greatest(seen,$3) WHERE room=$1 AND account=$2 AND EXISTS(SELECT 1 FROM dm_group_messages WHERE room=$1 AND id=$3 AND id>joined_after)`, c.Room, a, c.Through)
 	case "mute":
 		_, err = tx.Exec(ctx, `UPDATE dm_participants SET muted=$3 WHERE room=$1 AND account=$2`, c.Room, a, c.Muted)
 	default:
@@ -362,4 +400,54 @@ func (s *Service) groupAction(ctx context.Context, tx pgx.Tx, a string, c GroupC
 
 func validGroupTitle(title string) bool {
 	return title != "" && utf8.RuneCountInString(title) <= 60 && !strings.ContainsAny(title, "\x00\r\n")
+}
+
+// groupAction already holds the room lock and has checked messaging permissions.
+func (s *Service) changeGroupLine(ctx context.Context, tx pgx.Tx, actor string, c GroupCommand, since int64) error {
+	if c.Message <= since || !s.limiter.allow("group-action:"+actor, 120, time.Now()) {
+		return ErrGroup
+	}
+	var author string
+	err := tx.QueryRow(ctx, `SELECT author FROM dm_group_messages WHERE id=$1 AND room=$2 AND NOT deleted`, c.Message, c.Room).Scan(&author)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrGroup
+	}
+	if err != nil {
+		return err
+	}
+	switch c.Action {
+	case "edit", "delete":
+		if author != actor {
+			return ErrGroup
+		}
+		if c.Action == "edit" {
+			body := strings.TrimSpace(c.Body)
+			if body == "" || len(body) > 8192 || strings.ContainsRune(body, 0) {
+				return ErrGroup
+			}
+			_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET body=$2, edited=true WHERE id=$1`, c.Message, body)
+		} else {
+			// Keep the nonce so a retry never resurrects a removed message.
+			if _, err = tx.Exec(ctx, `DELETE FROM dm_group_reactions WHERE message=$1`, c.Message); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET body='', deleted=true, edited=false, pinned=false, reply_to=NULL WHERE id=$1`, c.Message)
+		}
+	case "pin", "unpin":
+		_, err = tx.Exec(ctx, `UPDATE dm_group_messages SET pinned=$2 WHERE id=$1`, c.Message, c.Action == "pin")
+	case "react", "unreact":
+		switch c.Emoji {
+		case "👍", "❤️", "😂", "🎉", "😢", "👀":
+		default:
+			return ErrGroup
+		}
+		if c.Action == "react" {
+			_, err = tx.Exec(ctx, `INSERT INTO dm_group_reactions(message,room,account,emoji) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, c.Message, c.Room, actor, c.Emoji)
+		} else {
+			_, err = tx.Exec(ctx, `DELETE FROM dm_group_reactions WHERE message=$1 AND account=$2 AND emoji=$3`, c.Message, actor, c.Emoji)
+		}
+	default:
+		return ErrGroup
+	}
+	return err
 }

@@ -22,4 +22,17 @@ CREATE TABLE IF NOT EXISTS dm_group_messages (
  UNIQUE(room,author,nonce)
 );
 CREATE INDEX IF NOT EXISTS dm_history ON dm_group_messages(room,id);
+
+ALTER TABLE dm_group_messages
+ ADD COLUMN IF NOT EXISTS edited boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS reply_to bigint;
+CREATE TABLE IF NOT EXISTS dm_group_reactions (
+ message bigint REFERENCES dm_group_messages(id) ON DELETE CASCADE,
+ room uuid NOT NULL, account uuid NOT NULL, emoji text NOT NULL,
+ PRIMARY KEY(message,account,emoji),
+ FOREIGN KEY(room,account) REFERENCES dm_participants(room,account) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS dm_group_reactors ON dm_group_reactions(room,account);
 `
