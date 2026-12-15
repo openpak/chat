@@ -38,6 +38,24 @@ func TestCommunity(t *testing.T) {
 	call(newcomer, service.Command{}, true)
 	call(newcomer, service.Command{Enroll: true, Action: "send"}, true)
 	initial := call(newcomer, service.Command{Enroll: true, Action: "list", Role: "admin"}, false)
+	if !initial.Welcome || call(a, service.Command{}, false).Welcome {
+		t.Fatal("only new members should be welcomed")
+	}
+	if call(newcomer, service.Command{Channel: "english"}, false).Welcome {
+		t.Fatal("welcome escaped Updates")
+	}
+	call(newcomer, service.Command{Channel: "english", Action: "dismiss_welcome"}, true)
+	if !call(newcomer, service.Command{Enroll: true}, false).Welcome {
+		t.Fatal("welcome lost on refresh")
+	}
+	for range 2 {
+		if call(newcomer, service.Command{Action: "dismiss_welcome"}, false).Welcome {
+			t.Fatal("welcome still visible")
+		}
+	}
+	if call(newcomer, service.Command{Enroll: true}, false).Welcome {
+		t.Fatal("repeated greeting")
+	}
 	if len(initial.Roles) != 0 {
 		t.Fatal("role escalation")
 	}

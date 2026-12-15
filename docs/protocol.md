@@ -168,3 +168,5 @@ role or individual exception for restricted access.
 ## Group send receipts
 
 A successful internal group send includes `stored` with the inserted numeric message ID and `notify` with joined account IDs. Pending members are excluded. A nonce replay returns neither field. The website consumes these fields internally and omits them from the client response. Fetch the message again through authorized history before showing a mention preview. The receipt grants no access.
+
+New automatically enrolled members receive welcome=true in the Updates snapshot. Send action dismiss_welcome with channel updates to clear it for the authenticated account. This is idempotent and takes effect on other clients at their next refresh. The additive welcome_pending column defaults to false for previously enrolled accounts.

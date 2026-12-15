@@ -121,3 +121,7 @@ DM and group messages accept up to 20 distinct fully qualified Unicode Emoji 17.
 The conversation lock protects a space-delimited set in each existing DM reaction column. JSON arrays `sender_reactions` and `recipient_reactions` expose the sets. Singular fields retain the first selection. Group commands remain `react` and `unreact`. Deploy chat before the gateway. Rolling back chat can expose the whole space-delimited set as a single string to older clients.
 
 The authenticated website may set X-Community-Enroll to member on channel list requests. New accounts start without privileged roles. The header must come from the trusted gateway. A JSON command cannot enable enrollment. See [deployment](docs/deploy.md#community-pilot).
+
+### Private welcome in Updates
+
+The first channel list that creates a new membership enables a private Pakka welcome with setup guides, rules and help. Existing memberships remain unchanged. Choosing **Got it** saves dismissal on the account across web and native clients. Visiting a guide leaves the card available. No greeting is posted to public channels or sent as a DM.

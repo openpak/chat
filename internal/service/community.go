@@ -85,6 +85,7 @@ type ActivityEntry struct {
 	Action  string    `json:"action"`
 }
 type Snapshot struct {
+	Welcome       bool                  `json:"welcome,omitempty"`
 	Activity      []ActivityEntry       `json:"activity,omitempty"`
 	Scopes        []string              `json:"activity_scopes,omitempty"`
 	Lobbies       []Lobby               `json:"lobbies,omitempty"`
@@ -131,13 +132,13 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	defer tx.Rollback(ctx)
 	if c.Enroll && (c.Action == "" || c.Action == "list") {
 		// No roles from the request. Never reset sanctions, grants or preferences.
-		if _, err = tx.Exec(ctx, `INSERT INTO community_members(account,roles) VALUES($1,'{}') ON CONFLICT (account) DO NOTHING`, id); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO community_members(account,roles,welcome_pending) VALUES($1,'{}',true) ON CONFLICT (account) DO NOTHING`, id); err != nil {
 			return v, err
 		}
 	}
 	var restricted bool
 	var mutes []string
-	err = tx.QueryRow(ctx, `SELECT roles,muted_scopes,coalesce(restricted_until>now(),false) FROM community_members WHERE account=$1 FOR UPDATE`, id).Scan(&v.Roles, &mutes, &restricted)
+	err = tx.QueryRow(ctx, `SELECT welcome_pending,roles,muted_scopes,coalesce(restricted_until>now(),false) FROM community_members WHERE account=$1 FOR UPDATE`, id).Scan(&v.Welcome, &v.Roles, &mutes, &restricted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, ErrCommunity
 	}
@@ -367,6 +368,19 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	if !ch.History && !slices.Contains([]string{"", "list", "read_all", "mute", "unmute", "follow", "unfollow", "appeal"}, c.Action) {
 		return v, ErrCommunity
+	}
+	if c.Channel != "updates" || !ch.History {
+		v.Welcome = false
+	}
+	if c.Action == "dismiss_welcome" {
+		if c.Channel != "updates" {
+			return v, ErrCommunity
+		}
+		if _, err = tx.Exec(ctx, `UPDATE community_members SET welcome_pending=false WHERE account=$1 AND welcome_pending`, id); err != nil {
+			return v, err
+		}
+		v.Welcome = false
+		c.Action = "list"
 	}
 	if c.Action == "slow" {
 		if !mod || c.Seconds < 0 || c.Seconds > 3600 {

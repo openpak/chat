@@ -4,6 +4,7 @@ const communitySchema = `
 CREATE TABLE IF NOT EXISTS community_members (
  account uuid PRIMARY KEY, roles text[] NOT NULL DEFAULT '{}',
  restricted_until timestamptz);
+ALTER TABLE community_members ADD COLUMN IF NOT EXISTS welcome_pending boolean NOT NULL DEFAULT false;
 ALTER TABLE community_members ADD COLUMN IF NOT EXISTS muted_scopes text[] NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS community_channels (
  slug text PRIMARY KEY, audience text[] NOT NULL DEFAULT '{}',
