@@ -39,7 +39,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := store.DB(ctx, env("CHAT_DATABASE_URL", "postgres://postgres:test@127.0.0.1:54329/chat?sslmode=disable"))
+	pakkaURL, pakkaKey := os.Getenv("CHAT_PAKKA_URL"), os.Getenv("CHAT_PAKKA_KEY")
+	pool, err := store.Open(ctx, env("CHAT_DATABASE_URL", "postgres://postgres:test@127.0.0.1:54329/chat?sslmode=disable"), pakkaURL != "" && pakkaKey != "")
 	if err != nil {
 		log.Fatalf("chat: database: %v", err)
 	}
@@ -59,7 +60,7 @@ func main() {
 		svc.WarningStart = start
 	}
 	svc.CommunityPaused = os.Getenv("CHAT_COMMUNITY_PAUSED") == "1"
-	pakkaURL, pakkaKey := os.Getenv("CHAT_PAKKA_URL"), os.Getenv("CHAT_PAKKA_KEY")
+
 	if pakkaURL != "" && pakkaKey != "" {
 		go svc.Monitor(ctx, pakkaURL, pakkaKey)
 		go svc.Schedule.Refresh(ctx, os.Getenv("CHAT_MK8_URL"), os.Getenv("CHAT_MK8D_URL"), os.Getenv("CHAT_SPLAT3_URL"), pakkaURL, pakkaKey)

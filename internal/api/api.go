@@ -34,6 +34,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("GET /internal/accounts/{account}/conversations", s.conversations)
 	a("GET /internal/accounts/{account}/messages/{peer}", s.history)
 	a("POST /internal/accounts/{account}/messages/{peer}", s.send)
+	a("POST /internal/accounts/{account}/messages/{peer}/{id}", s.change)
+	a("POST /internal/accounts/{account}/read/{peer}", s.read)
 	a("GET /internal/messages/{id}", s.message)
 	a("DELETE /internal/accounts/{account}/messages", s.eraseAccount)
 	a("POST /internal/accounts/{account}/community", s.community)
@@ -59,16 +61,22 @@ func jsonOut(w http.ResponseWriter, code int, v any) {
 }
 
 type messageJSON struct {
-	ID         int64  `json:"id"`
-	From       string `json:"from_account"`
-	To         string `json:"to_account"`
-	Kind       string `json:"kind"`
-	Body       string `json:"body"`
-	SentAtUnix int64  `json:"sent_at_unix"`
+	Unread            bool   `json:"unread,omitempty"`
+	Revision          int64  `json:"revision,omitempty"`
+	Edited            bool   `json:"edited,omitempty"`
+	Deleted           bool   `json:"deleted,omitempty"`
+	SenderReaction    string `json:"sender_reaction,omitempty"`
+	RecipientReaction string `json:"recipient_reaction,omitempty"`
+	ID                int64  `json:"id"`
+	From              string `json:"from_account"`
+	To                string `json:"to_account"`
+	Kind              string `json:"kind"`
+	Body              string `json:"body"`
+	SentAtUnix        int64  `json:"sent_at_unix"`
 }
 
 func messageOf(m store.Message) messageJSON {
-	return messageJSON{ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
+	return messageJSON{Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
 }
 
 func failWith(w http.ResponseWriter, err error) {
@@ -100,7 +108,7 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []map[string]any{}
 	for _, c := range cs {
-		out = append(out, map[string]any{"peer": c.Peer, "newest": messageOf(c.Newest)})
+		out = append(out, map[string]any{"peer": c.Peer, "unread": c.Unread, "newest": messageOf(c.Newest)})
 	}
 	jsonOut(w, 200, map[string]any{"conversations": out})
 }
@@ -108,7 +116,7 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request) {
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ms, err := s.Svc.Conversation(r.Context(), r.PathValue("account"), r.PathValue("peer"), after, int32(limit))
+	ms, err := s.Svc.History(r.Context(), r.PathValue("account"), r.PathValue("peer"), after, int32(limit), r.URL.Query().Get("sync") == "1")
 	if err != nil {
 		failWith(w, err)
 		return
@@ -162,4 +170,32 @@ func (s *Server) eraseAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	// "deleted" keeps its meaning (social messages); title messages count apart.
 	jsonOut(w, 200, map[string]any{"deleted": n, "title_messages_deleted": tn})
+}
+
+func (s *Server) change(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Action, Value string }
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, service.MaxBodyBytes+1024)).Decode(&in) != nil {
+		jsonOut(w, 400, map[string]string{"error": "invalid change"})
+		return
+	}
+	m, err := s.Svc.Change(r.Context(), r.PathValue("account"), r.PathValue("peer"), id, in.Action, in.Value)
+	if err != nil {
+		failWith(w, err)
+		return
+	}
+	jsonOut(w, 200, messageOf(m))
+}
+
+func (s *Server) read(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Through int64 }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&in) != nil || in.Through < 1 {
+		jsonOut(w, 400, map[string]string{"error": "invalid cursor"})
+		return
+	}
+	if err := s.Svc.Read(r.Context(), r.PathValue("account"), r.PathValue("peer"), in.Through); err != nil {
+		failWith(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

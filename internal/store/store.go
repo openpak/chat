@@ -15,12 +15,16 @@ import (
 )
 
 type Message struct {
-	ID          int64
-	FromAccount string
-	ToAccount   string
-	Kind        string
-	Body        string
-	SentAt      time.Time
+	Unread                            bool
+	ID                                int64
+	FromAccount                       string
+	ToAccount                         string
+	Kind                              string
+	Body                              string
+	SentAt                            time.Time
+	Revision                          int64
+	Edited, Deleted                   bool
+	SenderReaction, RecipientReaction string
 }
 
 var (
@@ -31,6 +35,10 @@ var (
 // DB opens the pool and migrates. Chat's schema is one table; the migration
 // runs here so a deployment never needs a second tool.
 func DB(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	return Open(ctx, url, true)
+}
+
+func Open(ctx context.Context, url string, community bool) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
@@ -39,7 +47,11 @@ func DB(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
-	for _, ddl := range []string{schema, titleSchema, communitySchema} {
+	schemas := []string{schema, titleSchema}
+	if community {
+		schemas = append(schemas, communitySchema)
+	}
+	for _, ddl := range schemas {
 		if _, err := pool.Exec(ctx, ddl); err != nil {
 			pool.Close()
 			return nil, err
@@ -63,6 +75,12 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (from_account, dedup_key)
 );
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS revision BIGINT,
+ ADD COLUMN IF NOT EXISTS unread BOOLEAN NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS edited BOOLEAN NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS deleted BOOLEAN NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS sender_reaction TEXT NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS recipient_reaction TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages
     (LEAST(from_account, to_account), GREATEST(from_account, to_account), id);
 CREATE INDEX IF NOT EXISTS idx_messages_to ON messages (to_account, id);
@@ -81,7 +99,7 @@ func ValidKind(kind string) bool {
 // Insert stores one message and returns it. With a non-empty dedup key the
 // first write wins; a later attempt with the same key returns the stored
 // original and duplicate=true, and the caller does not re-announce it.
-func Insert(ctx context.Context, q pgxQuerier, from, to, kind, body, dedupKey string) (Message, bool, error) {
+func Insert(ctx context.Context, pool *pgxpool.Pool, from, to, kind, body, dedupKey string) (Message, bool, error) {
 	if !ValidKind(kind) {
 		return Message{}, false, ErrUnknownKind
 	}
@@ -89,12 +107,17 @@ func Insert(ctx context.Context, q pgxQuerier, from, to, kind, body, dedupKey st
 		kind = "text"
 	}
 	m := Message{FromAccount: from, ToAccount: to, Kind: kind, Body: body}
-	err := q.QueryRow(ctx, `INSERT INTO messages (from_account, to_account, kind, body, dedup_key)
-		VALUES ($1, $2, $3, $4, NULLIF($5,''))
+	q, err := lockPair(ctx, pool, from, to)
+	if err != nil {
+		return Message{}, false, err
+	}
+	defer q.Rollback(ctx)
+	err = q.QueryRow(ctx, `INSERT INTO messages (from_account, to_account, kind, body, dedup_key, unread)
+		VALUES ($1, $2, $3, $4, NULLIF($5,''), true)
 		ON CONFLICT (from_account, dedup_key) DO NOTHING
 		RETURNING id, sent_at`, from, to, kind, body, dedupKey).Scan(&m.ID, &m.SentAt)
 	if err == nil {
-		return m, false, nil
+		return m, false, q.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Message{}, false, err
@@ -103,9 +126,9 @@ func Insert(ctx context.Context, q pgxQuerier, from, to, kind, body, dedupKey st
 	if dedupKey == "" {
 		return Message{}, false, errors.New("chat: insert failed without a conflict target")
 	}
-	if err := q.QueryRow(ctx, `SELECT id, kind, body, sent_at FROM messages
+	if err := q.QueryRow(ctx, `SELECT id, kind, body, sent_at, edited, deleted, COALESCE(revision,id), sender_reaction, recipient_reaction FROM messages
 		WHERE from_account = $1 AND dedup_key = $2`, from, dedupKey).
-		Scan(&m.ID, &m.Kind, &m.Body, &m.SentAt); err != nil {
+		Scan(&m.ID, &m.Kind, &m.Body, &m.SentAt, &m.Edited, &m.Deleted, &m.Revision, &m.SenderReaction, &m.RecipientReaction); err != nil {
 		return Message{}, false, err
 	}
 	return m, true, nil
@@ -114,9 +137,9 @@ func Insert(ctx context.Context, q pgxQuerier, from, to, kind, body, dedupKey st
 // ByID fetches one message.
 func ByID(ctx context.Context, q pgxQuerier, id int64) (Message, error) {
 	var m Message
-	err := q.QueryRow(ctx, `SELECT id, from_account, to_account, kind, body, sent_at
+	err := q.QueryRow(ctx, `SELECT id, from_account, to_account, kind, body, sent_at, COALESCE(revision,id),edited,deleted,sender_reaction,recipient_reaction
 		FROM messages WHERE id = $1`, id).
-		Scan(&m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt)
+		Scan(&m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt, &m.Revision, &m.Edited, &m.Deleted, &m.SenderReaction, &m.RecipientReaction)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
@@ -127,12 +150,19 @@ func ByID(ctx context.Context, q pgxQuerier, id int64) (Message, error) {
 // strictly after afterID, capped at limit (server cap 200). The caller has
 // already checked that account may read this conversation.
 func Conversation(ctx context.Context, q pgxQuerier, account, peer string, afterID int64, limit int32) ([]Message, error) {
+	return History(ctx, q, account, peer, afterID, limit, false)
+}
+func History(ctx context.Context, q pgxQuerier, account, peer string, afterID int64, limit int32, sync bool) ([]Message, error) {
+	order := "id"
+	if sync {
+		order = "COALESCE(revision,id)"
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	rows, err := q.Query(ctx, `SELECT id, from_account, to_account, kind, body, sent_at FROM messages
+	rows, err := q.Query(ctx, `SELECT id, from_account, to_account, kind, body, sent_at, COALESCE(revision,id), edited, deleted, sender_reaction, recipient_reaction, (unread AND to_account=$1 AND NOT deleted) FROM messages
 		WHERE ((from_account = $1 AND to_account = $2) OR (from_account = $2 AND to_account = $1))
-		AND id > $3 ORDER BY id LIMIT $4`, account, peer, afterID, limit)
+		AND `+order+` > $3 ORDER BY `+order+` LIMIT $4`, account, peer, afterID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +170,7 @@ func Conversation(ctx context.Context, q pgxQuerier, account, peer string, after
 	out := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt, &m.Revision, &m.Edited, &m.Deleted, &m.SenderReaction, &m.RecipientReaction, &m.Unread); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -149,6 +179,7 @@ func Conversation(ctx context.Context, q pgxQuerier, account, peer string, after
 }
 
 type ConversationHead struct {
+	Unread int
 	Peer   string
 	Newest Message
 }
@@ -156,33 +187,27 @@ type ConversationHead struct {
 // Conversations returns one row per peer with the newest message in that
 // exchange, newest message first.
 func Conversations(ctx context.Context, q pgxQuerier, account string) ([]ConversationHead, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT ON (peer) peer, id, from_account, to_account, kind, body, sent_at
+	rows, err := q.Query(ctx, `SELECT DISTINCT ON (peer) peer, id, from_account, to_account, kind, body, sent_at, COALESCE(revision,id), edited, deleted, sender_reaction, recipient_reaction, count(*) FILTER(WHERE unread AND NOT deleted AND to_account=$1) OVER(PARTITION BY peer)
 		FROM (
 			SELECT CASE WHEN from_account = $1 THEN to_account ELSE from_account END AS peer,
-			       id, from_account, to_account, kind, body, sent_at
+			       id, from_account, to_account, kind, body, sent_at, revision, edited, deleted, sender_reaction, recipient_reaction, unread
 			FROM messages WHERE from_account = $1 OR to_account = $1
 		) t ORDER BY peer, id DESC`, account)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	byPeer := map[string]Message{}
+	out := []ConversationHead{}
 	for rows.Next() {
-		var peer string
-		var m Message
-		if err := rows.Scan(&peer, &m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt); err != nil {
+		var h ConversationHead
+		m := &h.Newest
+		if err := rows.Scan(&h.Peer, &m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt, &m.Revision, &m.Edited, &m.Deleted, &m.SenderReaction, &m.RecipientReaction, &h.Unread); err != nil {
 			return nil, err
 		}
-		if prev, ok := byPeer[peer]; !ok || m.ID > prev.ID {
-			byPeer[peer] = m
-		}
+		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	out := []ConversationHead{}
-	for peer, m := range byPeer {
-		out = append(out, ConversationHead{Peer: peer, Newest: m})
 	}
 	// Newest message first, deterministically.
 	for i := 1; i < len(out); i++ {
@@ -211,8 +236,14 @@ func DeleteForAccount(ctx context.Context, pool *pgxpool.Pool, account string) (
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM community_members WHERE account=$1`, account); err != nil {
+	var community bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('community_members') IS NOT NULL`).Scan(&community); err != nil {
 		return 0, 0, err
+	}
+	if community {
+		if _, err := tx.Exec(ctx, `DELETE FROM community_members WHERE account=$1`, account); err != nil {
+			return 0, 0, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, 0, err
@@ -229,4 +260,50 @@ type pgxQuerier interface {
 
 type pgxExecer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// Serialise sequence allocation through commit for this pair only. A reader
+// advancing its revision cursor cannot miss a slower concurrent write.
+func lockPair(ctx context.Context, p *pgxpool.Pool, a, b string) (pgx.Tx, error) {
+	tx, err := p.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(least($1::uuid,$2::uuid)::text || greatest($1::uuid,$2::uuid)::text,0))`, a, b)
+	if err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+// Preserve the dedup key on deletion so a late retry can't recreate a DM.
+func Change(ctx context.Context, p *pgxpool.Pool, a, b string, id int64, action, value string) (Message, error) {
+	tx, err := lockPair(ctx, p, a, b)
+	if err != nil {
+		return Message{}, err
+	}
+	defer tx.Rollback(ctx)
+	var m Message
+	err = tx.QueryRow(ctx, `UPDATE messages SET revision=nextval('messages_id_seq'),
+ body=CASE $4 WHEN 'delete' THEN '' WHEN 'edit' THEN $5 ELSE body END,
+ edited=($4='edit' OR edited) AND $4!='delete',deleted=$4='delete',
+ sender_reaction=CASE WHEN $4='delete' THEN '' WHEN $4='react' AND from_account=$1 THEN $5 ELSE sender_reaction END,
+ recipient_reaction=CASE WHEN $4='delete' THEN '' WHEN $4='react' AND to_account=$1 THEN $5 ELSE recipient_reaction END
+ WHERE id=$3 AND kind='text' AND NOT deleted AND
+ ((from_account=$1 AND to_account=$2 AND $4 IN ('edit','delete','react')) OR
+ (from_account=$2 AND to_account=$1 AND $4='react'))
+ RETURNING id,from_account,to_account,kind,body,sent_at,revision,edited,deleted,sender_reaction,recipient_reaction`, a, b, id, action, value).Scan(&m.ID, &m.FromAccount, &m.ToAccount, &m.Kind, &m.Body, &m.SentAt, &m.Revision, &m.Edited, &m.Deleted, &m.SenderReaction, &m.RecipientReaction)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	return m, tx.Commit(ctx)
+}
+
+func Read(ctx context.Context, q pgxExecer, account, peer string, through int64) error {
+	_, err := q.Exec(ctx, `UPDATE messages SET unread=false WHERE to_account=$1 AND from_account=$2 AND unread AND id<=$3`, account, peer, through)
+	return err
 }

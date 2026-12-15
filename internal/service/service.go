@@ -91,10 +91,13 @@ func (s *Service) Message(ctx context.Context, id int64) (store.Message, error) 
 // always read their own side; strangers' conversations are unreachable by
 // construction (one of the two must be the caller).
 func (s *Service) Conversation(ctx context.Context, account, peer string, afterID int64, limit int32) ([]store.Message, error) {
+	return s.History(ctx, account, peer, afterID, limit, false)
+}
+func (s *Service) History(ctx context.Context, account, peer string, afterID int64, limit int32, sync bool) ([]store.Message, error) {
 	if account == "" || peer == "" || account == peer {
 		return nil, ErrSameTalker
 	}
-	return store.Conversation(ctx, s.Store, account, peer, afterID, limit)
+	return store.History(ctx, s.Store, account, peer, afterID, limit, sync)
 }
 
 func (s *Service) Conversations(ctx context.Context, account string) ([]store.ConversationHead, error) {
@@ -110,4 +113,47 @@ func (s *Service) EraseAccount(ctx context.Context, account string) (messages, t
 		return 0, 0, ErrBadAccount
 	}
 	return store.DeleteForAccount(ctx, s.Store, account)
+}
+
+func (s *Service) Change(ctx context.Context, a, b string, id int64, action, value string) (store.Message, error) {
+	if !uuidRE.MatchString(a) || !uuidRE.MatchString(b) || strings.EqualFold(a, b) || id < 1 {
+		return store.Message{}, ErrBadAccount
+	}
+	switch action {
+	case "edit":
+		if strings.TrimSpace(value) == "" {
+			return store.Message{}, ErrEmptyBody
+		}
+		if len(value) > MaxBodyBytes {
+			return store.Message{}, ErrTooLarge
+		}
+	case "react":
+		switch value {
+		case "", "👍", "❤️", "😂", "🎉", "😢", "👀":
+		default:
+			return store.Message{}, store.ErrUnknownKind
+		}
+	case "delete":
+		value = ""
+	default:
+		return store.Message{}, store.ErrUnknownKind
+	}
+	if action != "delete" {
+		ok, err := s.Core.Friends(ctx, a, b)
+		if err != nil {
+			return store.Message{}, err
+		}
+		if !ok {
+			return store.Message{}, ErrNotAllowed
+		}
+	}
+	return store.Change(ctx, s.Store, a, b, id, action, value)
+}
+
+// Read only changes the recipient's inbox. No announcement or sender receipt.
+func (s *Service) Read(ctx context.Context, account, peer string, through int64) error {
+	if !uuidRE.MatchString(account) || !uuidRE.MatchString(peer) || through < 1 {
+		return ErrBadAccount
+	}
+	return store.Read(ctx, s.Store, account, peer, through)
 }

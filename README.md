@@ -83,3 +83,11 @@ A final line of `openpak://post/<id>` links a message to another regular post. T
 The Community activity command targets logs and rechecks membership and channel permissions on every read. Moderators see summaries only for channels they manage with history. Developers with private development history receive a service scope and a Logs shortcut without gaining private message history. Restricted members get neither. The website additionally checks site administrator access before returning account events.
 
 Community mute and unmute accept scope channel (default), category or app. Category targets are resolved from a visible channel and stored separately from individual mutes. Effective muted is true if any layer is on. The additive muted_scopes column is applied on startup.
+
+### Direct message changes
+
+The internal POST /internal/accounts/{account}/messages/{peer}/{id} accepts action and value. Only a text sender may edit or delete. Either friend may react with 👍, ❤️, 😂, 🎉, 😢 or 👀, or clear their selection with an empty value. Deletion clears content and reactions, retaining the ID and deduplication key until erasure. It remains available to the sender after friendship ends. A deletion cannot be edited or reacted to.
+
+Request history with sync=1 and an after revision for changes. Merge by ID and advance only from the ordered history response. The default history cursor remains the message ID. The service serializes writes per pair and applies additive columns at startup. Community schema setup runs only with both Pakka settings configured.
+
+Unread counts are private to the recipient. POST /internal/accounts/{account}/read/{peer} accepts a positive through message ID. It clears only incoming messages up to that point. Existing messages start as read. There is no sender receipt.

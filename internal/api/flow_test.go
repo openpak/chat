@@ -334,3 +334,102 @@ func TestEraseAccountMessages(t *testing.T) {
 		t.Fatalf("erase without the internal key must be refused: %v %v", resp, err)
 	}
 }
+
+func TestMessageChanges(t *testing.T) {
+	s, core, key := setup(t)
+	a, b, c := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+	mux := http.NewServeMux()
+	s.Register(mux)
+	call := func(from, to, tail, body string, want int) string {
+		t.Helper()
+		method := "POST"
+		if body == "" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, "/internal/accounts/"+from+"/messages/"+to+tail, strings.NewReader(body))
+		req.Header.Set("X-Internal-Key", key)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %d: %s", tail, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	msg, _, err := s.Svc.Send(context.Background(), a, b, "text", "before", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, _, err := s.Svc.Send(context.Background(), b, a, "text", "newer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/%d", msg.ID)
+	edit := `{"action":"edit","value":"after"}`
+	del := `{"action":"delete"}`
+	call(b, a, path, edit, 404)
+	call(b, a, path, del, 404)
+	call(a, c, path, del, 404)
+	call(a, b, path, `{"action":"edit","value":" "}`, 400)
+	call(a, b, path, `{"action":"react","value":"other"}`, 400)
+	call(a, b, path, edit, 200)
+	call(a, b, path, `{"action":"react","value":"👍"}`, 200)
+	call(b, a, path, `{"action":"react","value":"❤️"}`, 200)
+	cursor := fmt.Sprintf("?after=%d", later.ID)
+	got := call(b, a, cursor+"&sync=1", "", 200)
+	for _, key := range []string{"👍", "❤️", `"edited":true`, `"body":"after"`} {
+		if !strings.Contains(got, key) {
+			t.Fatal(got)
+		}
+	}
+	if strings.Contains(got, "newer") || strings.Contains(call(b, a, cursor, "", 200), "after") {
+		t.Fatal("cursor mismatch")
+	}
+	core.friends = nil
+	call(a, b, path, edit, 403)
+	call(b, a, path, `{"action":"react","value":"👍"}`, 403)
+	call(a, b, path, del, 200)
+	core.friends = [][2]string{{a, b}}
+	call(a, b, path, edit, 404)
+	got = call(a, b, "", `{"body":"before","dedup_key":"first"}`, 200)
+	if !strings.Contains(got, `"deleted":true`) || strings.Contains(got, "before") || strings.Contains(got, "after") || strings.Contains(got, "reaction") || len(core.announced) != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestPrivateUnread(t *testing.T) {
+	s, _, _ := setup(t)
+	a, b := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	ctx := context.Background()
+	send := func() (id int64) {
+		m, _, err := s.Svc.Send(ctx, a, b, "text", "hi", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	first, second := send(), send()
+	check := func(count int) {
+		t.Helper()
+		heads, err := s.Svc.Conversations(ctx, b)
+		if err != nil || len(heads) != 1 || heads[0].Unread != count {
+			t.Fatal(heads, err)
+		}
+		other, err := s.Svc.Conversation(ctx, a, b, 0, 200)
+		if err != nil || other[0].Unread || other[1].Unread {
+			t.Fatal("sender received read state")
+		}
+	}
+	check(2)
+	if err := s.Svc.Read(ctx, b, a, first); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if _, err := s.Svc.Change(ctx, a, b, first, "edit", "new"); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if _, err := s.Svc.Change(ctx, a, b, second, "delete", ""); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
