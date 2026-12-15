@@ -89,6 +89,8 @@ start-up next to `messages`.
 
 ## Community pilot
 
+A public platform channel with history and write permission exposes `group_write`. Send `host_lobby` with that channel, a fresh nonce, a body containing the game and optional mode, and capacity from 2 to 64. The server checks permissions again, applies normal posting limits and creates an expiring Community group. It rejects replies, events, shared references and attachments. Use `lobbies`, `join` and `leave` as for existing groups. OpenVerse discussion permissions are unchanged.
+
 POST /internal/accounts/{account}/community uses the existing internal key.
 The website supplies the account from the session or bearer. Each command
 returns the member's visible channels, roles and a snapshot of the selected

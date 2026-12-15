@@ -72,7 +72,7 @@ History returns filenames and sizes. The download command checks channel
 history, blocks and removal using the post ID. Removal clears the stored file.
 Pakka reviews the message text only. Help includes help, ayuda and ajuda.
 
-The Platforms category also includes ps3, ps4, xbox and xbox-360. Existing channel settings are preserved on upgrade.
+The Platforms category also includes ps2, ps3, ps4, psp, vita, xbox and xbox-360. Community groups use the matching writable platform channel for each game. The host_lobby command requires group_write, a public platform, a nonce, a title in the body and 2–64 slots. It cannot attach files or reply to a post. Existing channel settings are preserved on upgrade.
 The Staff group adds tickets, alerts, logs and moderation for moderators and admins. Messages stay in Community. These rooms do not grant website staff privileges or mirror private ticket data.
 
 The Community calendar combines rotation and tournament feeds with

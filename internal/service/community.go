@@ -34,6 +34,7 @@ type Command struct {
 	Capacity   int    `json:"capacity"`
 }
 type Channel struct {
+	GroupWrite        bool   `json:"group_write,omitempty"`
 	NotificationGroup string `json:"notification_group"`
 	ChannelMuted      bool   `json:"channel_muted"`
 	CategoryMuted     bool   `json:"category_muted"`
@@ -235,6 +236,7 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		if !ok {
 			continue
 		}
+		ch.GroupWrite = ch.Category == "platforms" && !ch.Private && ch.History && ch.Write
 		index[ch.Name] = len(v.Channels)
 		v.Channels = append(v.Channels, ch)
 		if ch.History {
@@ -346,6 +348,14 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		return v, ErrCommunity
 	}
 	ch := &v.Channels[idx]
+	// Platform discussions can be routed to OpenVerse. Hosting remains a
+	// separate expiring Community action with the same write restrictions.
+	if c.Action == "host_lobby" {
+		if !ch.GroupWrite || c.Capacity < 2 || c.Post != 0 || c.Event != "" || c.Filename != "" || len(c.Attachment) != 0 || referenceID(c.Body) != 0 {
+			return v, ErrCommunity
+		}
+		c.Action = "send"
+	}
 	if ch.Name == "updates" && ch.History {
 		items, e := tx.Query(ctx, `SELECT key,revision,title,body FROM community_announcements ORDER BY updated DESC,key LIMIT 20`)
 		if e != nil {

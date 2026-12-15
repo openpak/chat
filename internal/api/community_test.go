@@ -345,3 +345,37 @@ func TestAnnouncementRevisions(t *testing.T) {
 	send("publisher", 2, "Cancelled", 200)
 	send("publisher", 1, "First", 409)
 }
+
+func TestPlatformLobbyDirectory(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := context.Background()
+	account := "11111111-1111-1111-1111-111111111111"
+	if _, err := s.Svc.Store.Exec(ctx, "TRUNCATE community_members CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Svc.Store.Exec(ctx, "INSERT INTO community_members(account,roles) VALUES($1,'{}')", account); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []service.Command{
+		{Action: "host_lobby", Channel: "english", Capacity: 4},
+		{Action: "host_lobby", Channel: "switch"},
+		{Action: "host_lobby", Channel: "switch", Post: 2, Capacity: 4},
+	} {
+		bad.Body = "not a group"
+		bad.Nonce = "reject-001"
+		if _, err := s.Svc.Community(ctx, account, bad); !errors.Is(err, service.ErrCommunity) {
+			t.Fatal("unexpected permission", err)
+		}
+	}
+	platforms := []string{"switch", "wii-u", "wii", "ds", "3ds", "xbox", "xbox-360", "ps2", "ps3", "ps4", "psp", "vita"}
+	for _, ch := range platforms {
+		_, err := s.Svc.Community(ctx, account, service.Command{Action: "host_lobby", Nonce: "group-test-" + ch, Body: "Game title · Racing", Channel: ch, Capacity: 4})
+		if err != nil {
+			t.Fatalf("%s: %v", ch, err)
+		}
+	}
+	snap, err := s.Svc.Community(ctx, account, service.Command{Action: "lobbies"})
+	if err != nil || len(snap.Lobbies) != len(platforms) {
+		t.Fatalf("expected %d groups, got %d: %v", len(platforms), len(snap.Lobbies), err)
+	}
+}

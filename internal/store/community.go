@@ -75,6 +75,7 @@ INSERT INTO community_channels(slug,category,readonly) VALUES
  ('rules','start',true),('welcome','start',true),('status','start',true),
  ('ayuda','support',false),('ajuda','support',false),
  ('help','support',false),('bugs','support',false),('suggestions','support',false),
+ ('ps2','platforms',false),('psp','platforms',false),('vita','platforms',false),
  ('ps3','platforms',false),('ps4','platforms',false),('xbox','platforms',false),('xbox-360','platforms',false),
  ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),
  ('wii','platforms',false),('ds','platforms',false) ON CONFLICT DO NOTHING;
