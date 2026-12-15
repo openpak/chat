@@ -89,3 +89,21 @@ func (c *Client) Blocked(ctx context.Context, a, b string) (bool, error) {
 	}
 	return false, nil
 }
+
+// MayTalk checks current account policy in both directions. An invitation
+// cannot turn a block or a family restriction into a group messaging path.
+func (c *Client) MayTalk(ctx context.Context, a, b string) (bool, error) {
+	ok, err := c.Friends(ctx, a, b)
+	if !ok || err != nil {
+		return false, err
+	}
+	for _, pair := range [][2]string{{a, b}, {b, a}} {
+		rctx, cancel := context.WithTimeout(c.ctx(ctx), 3*time.Second)
+		result, err := c.social.CheckInteraction(rctx, &accountv1.CheckInteractionRequest{ActorId: pair[0], TargetId: pair[1], Kind: accountv1.InteractionKind_INTERACTION_KIND_MESSAGE})
+		cancel()
+		if err != nil || !result.GetAllowed() {
+			return false, err
+		}
+	}
+	return true, nil
+}

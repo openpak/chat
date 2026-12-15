@@ -49,7 +49,7 @@ func Open(ctx context.Context, url string, community bool) (*pgxpool.Pool, error
 		pool.Close()
 		return nil, err
 	}
-	schemas := []string{schema, titleSchema}
+	schemas := []string{schema, titleSchema, groupSchema}
 	if community {
 		schemas = append(schemas, communitySchema)
 	}
@@ -252,6 +252,12 @@ func DeleteForAccount(ctx context.Context, pool *pgxpool.Pool, account string) (
 	}
 	ttag, err := tx.Exec(ctx, `DELETE FROM title_messages WHERE from_account = $1 OR to_account = $1`, account)
 	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM dm_groups WHERE owner=$1`, account); err != nil {
+		return 0, 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM dm_participants WHERE account=$1`, account); err != nil {
 		return 0, 0, err
 	}
 	var community bool

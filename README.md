@@ -93,3 +93,9 @@ Request history with sync=1 and an after revision for changes. Merge by ID and a
 Unread counts are private to the recipient. POST /internal/accounts/{account}/read/{peer} accepts a positive through message ID. It clears only incoming messages up to that point. Existing messages start as read. There is no sender receipt.
 
 A text send can include a positive reply_to ID. The original must be visible, undeleted text in that same pair. The store keeps the ID without duplicating text. Either friend can pin or unpin with the pin and unpin actions. Message deletion clears the pin. Retry keys still work after an original is deleted.
+
+### Private groups
+
+POST /internal/accounts/{account}/groups uses the existing internal key. Actions are list, create, join, leave, history, send, read and mute. Creation takes a title and two to nine distinct friend IDs. Up to 32 groups and invitations may occupy an account inbox. New tables are created at startup. No additional listeners or credentials are required.
+
+The service checks friendship and messaging permission in both directions. Each join records the latest message ID as a history boundary. Group operations lock the group row and recheck the caller against joined peers. History returns up to 100 lines newest first. Send accepts a 32-digit hex nonce and up to 8192 UTF-8 bytes. The notify list is internal. Do not return it to clients. Owner closure deletes the group. Leaving deletes the participant and their lines. Account erasure covers both.

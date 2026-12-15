@@ -38,6 +38,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("POST /internal/accounts/{account}/read/{peer}", s.read)
 	a("GET /internal/messages/{id}", s.message)
 	a("DELETE /internal/accounts/{account}/messages", s.eraseAccount)
+	a("POST /internal/accounts/{account}/groups", s.groups)
 	a("POST /internal/accounts/{account}/community", s.community)
 	mux.HandleFunc("POST /internal/community/announcements", s.publishAnnouncement)
 	s.registerTitle(a)
@@ -201,4 +202,22 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) groups(w http.ResponseWriter, r *http.Request) {
+	var c service.GroupCommand
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&c) != nil {
+		jsonOut(w, 400, map[string]string{"error": "invalid command"})
+		return
+	}
+	result, err := s.Svc.Group(r.Context(), r.PathValue("account"), c)
+	if errors.Is(err, service.ErrGroup) {
+		jsonOut(w, 403, map[string]string{"error": "group unavailable"})
+		return
+	}
+	if err != nil {
+		failWith(w, err)
+		return
+	}
+	jsonOut(w, 200, result)
 }
