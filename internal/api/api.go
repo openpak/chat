@@ -61,6 +61,8 @@ func jsonOut(w http.ResponseWriter, code int, v any) {
 }
 
 type messageJSON struct {
+	ReplyTo           int64  `json:"reply_to,omitempty"`
+	Pinned            bool   `json:"pinned,omitempty"`
 	Unread            bool   `json:"unread,omitempty"`
 	Revision          int64  `json:"revision,omitempty"`
 	Edited            bool   `json:"edited,omitempty"`
@@ -76,7 +78,7 @@ type messageJSON struct {
 }
 
 func messageOf(m store.Message) messageJSON {
-	return messageJSON{Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
+	return messageJSON{ReplyTo: m.ReplyTo, Pinned: m.Pinned, Unread: m.Unread, Revision: max(m.ID, m.Revision), Edited: m.Edited, Deleted: m.Deleted, SenderReaction: m.SenderReaction, RecipientReaction: m.RecipientReaction, ID: m.ID, From: m.FromAccount, To: m.ToAccount, Kind: m.Kind, Body: m.Body, SentAtUnix: m.SentAt.Unix()}
 }
 
 func failWith(w http.ResponseWriter, err error) {
@@ -133,12 +135,13 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		Body     string `json:"body"`
 		Kind     string `json:"kind"`
 		DedupKey string `json:"dedup_key"`
+		ReplyTo  int64  `json:"reply_to"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, service.MaxBodyBytes+1024)).Decode(&in); err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	m, dup, err := s.Svc.Send(r.Context(), r.PathValue("account"), r.PathValue("peer"), in.Kind, in.Body, in.DedupKey)
+	m, dup, err := s.Svc.SendReply(r.Context(), r.PathValue("account"), r.PathValue("peer"), in.Kind, in.Body, in.DedupKey, in.ReplyTo)
 	if err != nil {
 		failWith(w, err)
 		return

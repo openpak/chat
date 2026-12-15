@@ -91,3 +91,5 @@ The internal POST /internal/accounts/{account}/messages/{peer}/{id} accepts acti
 Request history with sync=1 and an after revision for changes. Merge by ID and advance only from the ordered history response. The default history cursor remains the message ID. The service serializes writes per pair and applies additive columns at startup. Community schema setup runs only with both Pakka settings configured.
 
 Unread counts are private to the recipient. POST /internal/accounts/{account}/read/{peer} accepts a positive through message ID. It clears only incoming messages up to that point. Existing messages start as read. There is no sender receipt.
+
+A text send can include a positive reply_to ID. The original must be visible, undeleted text in that same pair. The store keeps the ID without duplicating text. Either friend can pin or unpin with the pin and unpin actions. Message deletion clears the pin. Retry keys still work after an original is deleted.

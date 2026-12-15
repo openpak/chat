@@ -433,3 +433,43 @@ func TestPrivateUnread(t *testing.T) {
 	}
 	check(0)
 }
+
+func TestLinkedRepliesAndPins(t *testing.T) {
+	s, core, _ := setup(t)
+	a, b, c := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
+	core.friends = append(core.friends, [2]string{a, c})
+	ctx := context.Background()
+	m, _, err := s.Svc.Send(ctx, a, b, "text", "private parent", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.Svc.SendReply(ctx, a, c, "text", "wrong pair", "", m.ID); err != store.ErrNotFound {
+		t.Fatal(err)
+	}
+	if _, err = s.Svc.Change(ctx, a, c, m.ID, "pin", ""); err != store.ErrNotFound {
+		t.Fatal(err)
+	}
+	pin, err := s.Svc.Change(ctx, b, a, m.ID, "pin", "")
+	if err != nil || !pin.Pinned {
+		t.Fatal(pin, err)
+	}
+	reply, _, err := s.Svc.SendReply(ctx, b, a, "text", "yes", "reply-key", m.ID)
+	if err != nil || reply.ReplyTo != m.ID {
+		t.Fatal(reply, err)
+	}
+	got, err := s.Svc.Conversation(ctx, b, a, 0, 200)
+	if err != nil || !got[0].Pinned || got[1].ReplyTo != m.ID || got[1].Body != "yes" {
+		t.Fatal(got, err)
+	}
+	gone, err := s.Svc.Change(ctx, a, b, m.ID, "delete", "")
+	if err != nil || gone.Pinned || gone.Body != "" {
+		t.Fatal(gone, err)
+	}
+	if _, _, err = s.Svc.SendReply(ctx, b, a, "text", "again", "", m.ID); err != store.ErrNotFound {
+		t.Fatal(err)
+	}
+	again, dup, err := s.Svc.SendReply(ctx, b, a, "text", "yes", "reply-key", m.ID)
+	if err != nil || !dup || again.ID != reply.ID || len(core.announced) != 2 {
+		t.Fatal(again, dup, err)
+	}
+}

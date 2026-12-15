@@ -46,6 +46,12 @@ type Service struct {
 // Send applies the rules, stores, and announces. duplicate is true when the
 // dedup key had already stored this exact message; nothing is re-announced.
 func (s *Service) Send(ctx context.Context, from, to, kind, body, dedupKey string) (store.Message, bool, error) {
+	return s.SendReply(ctx, from, to, kind, body, dedupKey, 0)
+}
+func (s *Service) SendReply(ctx context.Context, from, to, kind, body, dedupKey string, replyTo int64) (store.Message, bool, error) {
+	if replyTo < 0 || replyTo > 0 && kind != "" && kind != "text" {
+		return store.Message{}, false, store.ErrUnknownKind
+	}
 	if from == "" || to == "" {
 		return store.Message{}, false, ErrSameTalker
 	}
@@ -65,7 +71,7 @@ func (s *Service) Send(ctx context.Context, from, to, kind, body, dedupKey strin
 	if !ok {
 		return store.Message{}, false, ErrNotAllowed
 	}
-	m, duplicate, err := store.Insert(ctx, s.Store, from, to, kind, body, dedupKey)
+	m, duplicate, err := store.Insert(ctx, s.Store, from, to, kind, body, dedupKey, replyTo)
 	if err != nil {
 		return store.Message{}, false, err
 	}
@@ -133,7 +139,7 @@ func (s *Service) Change(ctx context.Context, a, b string, id int64, action, val
 		default:
 			return store.Message{}, store.ErrUnknownKind
 		}
-	case "delete":
+	case "pin", "unpin", "delete":
 		value = ""
 	default:
 		return store.Message{}, store.ErrUnknownKind
