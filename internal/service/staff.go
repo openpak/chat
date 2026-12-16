@@ -40,3 +40,36 @@ func (s *Service) StaffRoles(ctx context.Context) (map[string][]string, error) {
 	}
 	return out, nil
 }
+
+// CommunityRoster returns enrolled community members mapped to their highest
+// public role ("admin", "developer", "moderator", or "member").
+func (s *Service) CommunityRoster(ctx context.Context) (map[string]string, error) {
+	out := make(map[string]string)
+	if s.CommunityPaused {
+		return out, nil
+	}
+	rows, err := s.Store.Query(ctx, `SELECT account::text, roles FROM community_members
+ WHERE restricted_until IS NULL OR restricted_until<=now()
+ ORDER BY (roles && ARRAY['admin','developer','moderator']) DESC, account
+ LIMIT 500`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var roles []string
+		if err := rows.Scan(&id, &roles); err != nil {
+			return nil, err
+		}
+		badge := "member"
+		for _, candidate := range []string{"admin", "developer", "moderator"} {
+			if slices.Contains(roles, candidate) {
+				badge = candidate
+				break
+			}
+		}
+		out[id] = badge
+	}
+	return out, rows.Err()
+}

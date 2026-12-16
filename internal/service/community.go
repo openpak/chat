@@ -715,7 +715,7 @@ func notificationGroup(ch Channel) string {
 			return "Development"
 		case "mario-kart", "splatoon", "openmaker", "minecraft":
 			return "Games"
-		case "help", "ayuda", "ajuda":
+		case "help", "ayuda", "ajuda", "aide", "hilfe", "aiuto", "ヘルプ", "도움말", "pomoc", "hulp":
 			return "Troubleshooting"
 		case "staff":
 			return "Staff"

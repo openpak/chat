@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS community_channels (
 INSERT INTO community_channels(slug,audience,readonly) VALUES
  ('updates','{}',true),('english','{}',false),('deutsch','{}',false),
  ('español','{}',false),('français','{}',false),('italiano','{}',false),
- ('português','{}',false),('mario-kart','{}',false),('splatoon','{}',false),
+ ('português','{}',false),('日本語','{}',false),('한국어','{}',false),
+ ('polski','{}',false),('nederlands','{}',false),
+ ('mario-kart','{}',false),('splatoon','{}',false),
  ('minecraft','{}',false),('openmaker','{}',false),
  ('development','{developer,tester}',false),('staff','{moderator}',false)
  ON CONFLICT DO NOTHING;
@@ -73,8 +75,10 @@ INSERT INTO community_channels(slug,category,audience) VALUES
  ('logs','staff','{moderator}'),('moderation','staff','{moderator}') ON CONFLICT DO NOTHING;
 INSERT INTO community_channels(slug,category,readonly) VALUES
  ('rules','start',true),('welcome','start',true),('status','start',true),
- ('ayuda','support',false),('ajuda','support',false),
- ('help','support',false),('bugs','support',false),('suggestions','support',false),
+ ('help','support',false),('ayuda','support',false),('ajuda','support',false),
+ ('aide','support',false),('hilfe','support',false),('aiuto','support',false),
+ ('ヘルプ','support',false),('도움말','support',false),('pomoc','support',false),
+ ('hulp','support',false),('bugs','support',false),('suggestions','support',false),
  ('ps2','platforms',false),('psp','platforms',false),('vita','platforms',false),
  ('ps3','platforms',false),('ps4','platforms',false),('xbox','platforms',false),('xbox-360','platforms',false),
  ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),

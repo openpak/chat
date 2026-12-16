@@ -42,6 +42,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("POST /internal/accounts/{account}/groups", s.groups)
 	a("POST /internal/accounts/{account}/community", s.community)
 	a("GET /internal/community/staff-roles", s.staffRoles)
+	a("GET /internal/community/roster", s.communityRoster)
 	mux.HandleFunc("POST /internal/community/announcements", s.publishAnnouncement)
 	mux.HandleFunc("GET /internal/community/calendar", s.publicCalendar)
 	s.registerTitle(a)

@@ -46,3 +46,17 @@ func (s *Server) staffRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, roles)
 }
+
+func (s *Server) communityRoster(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !s.CommunityEnabled {
+		http.NotFound(w, r)
+		return
+	}
+	roster, err := s.Svc.CommunityRoster(r.Context())
+	if err != nil {
+		jsonOut(w, 503, map[string]string{"error": "member directory unavailable"})
+		return
+	}
+	jsonOut(w, 200, roster)
+}
