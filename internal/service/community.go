@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	staffOnly  bool
 	Enroll     bool   `json:"-"` // Set only by the authenticated website proxy.
 	Filename   string `json:"filename"`
 	Attachment []byte `json:"attachment"`
@@ -250,6 +251,9 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 			return Snapshot{}, ErrCommunity
 		}
 		out := Snapshot{Scopes: scopes}
+		if c.staffOnly {
+			return Snapshot{Scopes: scopes, Roles: v.Roles}, nil
+		}
 		if len(managed) > 0 {
 			records, e := tx.Query(ctx, `SELECT created,channel,split_part(action,':',1) FROM community_audit
     WHERE channel=ANY($1) AND split_part(action,':',1) IN ('remove','dismiss','pin','unpin','warn','restrict','restore','uphold','reverse','slow','channel','category','allow_role','deny_role')

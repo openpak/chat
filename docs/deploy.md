@@ -87,3 +87,18 @@ the same revision leaves a single entry. Clear the publish key and restart
 to revoke writes. Existing bulletins remain readable.
 
 With COMMUNITY_OPEN_ENROLLMENT=1 on the website, the first eligible list request creates ordinary membership transactionally. Existing sanctions and roles survive. Keep the chat API private and accept only trusted internal authentication. Turn off open enrollment at the gateway to return to its explicit account list.
+
+### Community staff roles
+
+The website can read `GET /internal/community/staff-roles` with the internal
+chat key. Keep it on the private network with the other Community routes.
+The response maps account IDs to current staff roles only. Never proxy it
+to clients or log the response. The site rechecks eligibility and replaces
+account IDs with issuer-specific subjects before passing roles to Fluxer.
+
+The endpoint requires Community to be enabled. It returns an empty mapping
+when paused. It skips restricted accounts, custom roles and users without
+the necessary private channel access. To verify a role change, remove the
+test user's private channel history permission and check that the matching
+role disappears on the next read. An outage can remove synchronized roles
+until checks succeed again.

@@ -32,3 +32,17 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	jsonOut(w, 200, v)
 }
+
+func (s *Server) staffRoles(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !s.CommunityEnabled {
+		http.NotFound(w, r)
+		return
+	}
+	roles, err := s.Svc.StaffRoles(r.Context())
+	if err != nil {
+		jsonOut(w, 503, map[string]string{"error": "staff directory unavailable"})
+		return
+	}
+	jsonOut(w, 200, roles)
+}
