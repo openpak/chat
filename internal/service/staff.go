@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -51,7 +52,7 @@ func (s *Service) CommunityRoster(ctx context.Context) (map[string]string, error
 	rows, err := s.Store.Query(ctx, `SELECT account::text, roles FROM community_members
  WHERE restricted_until IS NULL OR restricted_until<=now()
  ORDER BY (roles && ARRAY['admin','developer','moderator']) DESC, account
- LIMIT 500`)
+ LIMIT 5000`)
 	if err != nil {
 		return nil, err
 	}
@@ -72,4 +73,35 @@ func (s *Service) CommunityRoster(ctx context.Context) (map[string]string, error
 		out[id] = badge
 	}
 	return out, rows.Err()
+}
+
+// EnrollCommunityMembers inserts eligible accounts into community_members
+// without overwriting existing roles, sanctions, or welcome state.
+func (s *Service) EnrollCommunityMembers(ctx context.Context, accounts []string) (int, error) {
+	if s.CommunityPaused {
+		return 0, nil
+	}
+	seen := make(map[string]bool, len(accounts))
+	ids := make([]string, 0, len(accounts))
+	for _, raw := range accounts {
+		id := strings.ToLower(strings.TrimSpace(raw))
+		if !uuidRE.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if s.Store == nil {
+		return 0, errors.New("community store unavailable")
+	}
+	tag, err := s.Store.Exec(ctx, `INSERT INTO community_members(account, roles, welcome_pending)
+ SELECT unnest($1::uuid[]), '{}'::text[], true
+ ON CONFLICT (account) DO NOTHING`, ids)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
