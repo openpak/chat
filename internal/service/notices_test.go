@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +32,46 @@ func TestLadder(t *testing.T) {
 	l.add(start, 24)
 	if n, _, _ := l.add(start.AddDate(0, 0, 14), 24); n != 1 {
 		t.Fatal("expired warning counted")
+	}
+}
+
+func TestReplayPiracyBanAndMonitorPayload(t *testing.T) {
+	start := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	l, until := replayNotices([]struct {
+		At    time.Time
+		Hours int
+	}{
+		{At: start, Hours: piracyBanHours},
+		{At: start.Add(time.Hour), Hours: 1},
+	})
+	if len(l.warnings) != 1 || !until.Equal(start.Add(time.Duration(piracyBanHours)*time.Hour)) {
+		t.Fatalf("piracy ban replay: warnings=%d until=%v", len(l.warnings), until)
+	}
+	_, lifted := replayNotices(nil)
+	if !lifted.IsZero() {
+		t.Fatalf("expected zero until after reversal, got %v", lifted)
+	}
+
+	raw, err := buildCommunityAssessPayload("10", "english", "u1", "msg", "game.nsp", start, []recentPost{
+		{AuthorID: "u2", Content: "prior", Attachments: []string{"info.txt"}, Timestamp: start.Add(-time.Minute)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["attachments"]; !ok {
+		t.Fatalf("missing attachments in payload: %s", raw)
+	}
+	if _, ok := decoded["recent"]; !ok {
+		t.Fatalf("missing recent context in payload: %s", raw)
+	}
+
+	ack, err := parseCommunityAck(strings.NewReader(`{"decision":"urgent","category":"piracy","remove":true,"ban":true}`))
+	if err != nil || ack.Decision != "urgent" || ack.Category != "piracy" || !ack.Remove || !ack.Ban {
+		t.Fatalf("ack = %+v err=%v", ack, err)
 	}
 }
 func TestPrivateWarningAndAppeal(t *testing.T) {
@@ -68,7 +110,7 @@ func TestPrivateWarningAndAppeal(t *testing.T) {
 			t.Fatal(err)
 		}
 		for j := 0; j < 2; j++ {
-			if err = s.recordAssessment(ctx, strconv.FormatInt(post, 10), author, "warning_review", "spam", sent); err != nil {
+			if err = s.recordAssessment(ctx, strconv.FormatInt(post, 10), "english", author, "warning_review", "spam", false, false, sent); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -98,6 +140,55 @@ func TestPrivateWarningAndAppeal(t *testing.T) {
 	for _, ch := range v.Channels {
 		if ch.Name == "english" && !ch.Write {
 			t.Fatal("restriction not lifted")
+		}
+	}
+
+	// Piracy request removes post + warns; repeat piracy removes + bans; reversal lifts restriction.
+	if _, err = pool.Exec(ctx, "UPDATE community_members SET last_incident=now()-interval '10 minutes' WHERE account=$1", author); err != nil {
+		t.Fatal(err)
+	}
+	var p1, p2 int64
+	var t1, t2 time.Time
+	if err = pool.QueryRow(ctx, `INSERT INTO community_posts(author,channel,body,nonce) VALUES($1,'english','piracy 1','p1') RETURNING id,created`, author).Scan(&p1, &t1); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.recordAssessment(ctx, strconv.FormatInt(p1, 10), "english", author, "warning_review", "piracy", true, false, t1); err != nil {
+		t.Fatal(err)
+	}
+	var p1Removed bool
+	if err = pool.QueryRow(ctx, `SELECT removed FROM community_posts WHERE id=$1`, p1).Scan(&p1Removed); err != nil || !p1Removed {
+		t.Fatalf("expected p1 removed: removed=%v err=%v", p1Removed, err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE community_members SET last_incident=now()-interval '10 minutes' WHERE account=$1", author); err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `INSERT INTO community_posts(author,channel,body,nonce) VALUES($1,'english','piracy 2','p2') RETURNING id,created`, author).Scan(&p2, &t2); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.recordAssessment(ctx, strconv.FormatInt(p2, 10), "english", author, "warning_review", "piracy", true, false, t2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Community(ctx, author, Command{Action: "appeal", Post: p2}); err != nil {
+		t.Fatal(err)
+	}
+	tx2, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback(ctx)
+	if err = cases(ctx, tx2, reviewer, Command{Action: "reverse", Channel: "english", Post: p2}, true, &v); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx2.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, err = s.Community(ctx, author, Command{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range v.Channels {
+		if ch.Name == "english" && !ch.Write {
+			t.Fatal("piracy restriction not lifted on reversal")
 		}
 	}
 }

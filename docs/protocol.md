@@ -109,8 +109,14 @@ channel. An empty object selects updates. Unknown fields fail closed.
   deny_role take channel and role. Only admins manage access. Removing the
   last private audience is refused. Giving someone a role grants access to
   earlier visible history. Restricted members cannot post or join.
-- The worker sends posts to Pakka's dedicated Community endpoint. Review
-  state is stored in chat. It never uses the Discord case notification path.
+- The worker sends posts (including attachment filenames and up to 8 prior
+  non-removed channel messages as context) to Pakka's dedicated Community
+  endpoint. Review state is stored in chat. It never uses the Discord case
+  notification path. When enforcement is active (`WarningStart`), confirmed
+  piracy or high-severity flags remove the post automatically, first-time
+  piracy requests issue a private warning, and confirmed piracy distribution
+  or repeat piracy within 90 days restricts the member (excluding admins and
+  moderators; reversible via appeal by a different moderator).
 
 Polling returns up to 50 posts in chronological order. Use a disposable
 database for CHAT_TEST_DATABASE_URL. Tests reset the schema's message tables.
