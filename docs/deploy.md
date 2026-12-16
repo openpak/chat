@@ -86,6 +86,14 @@ Verify a second staff account can approve a test bulletin and that retrying
 the same revision leaves a single entry. Clear the publish key and restart
 to revoke writes. Existing bulletins remain readable.
 
+The same dedicated publisher key authorizes Pakka to read
+`GET /internal/community/calendar` using `X-Publish-Key`. Keep this endpoint
+private. With Community enabled, verify the publisher receives the current
+public game schedule without member reminders. A missing or invalid key
+returns 404. A paused service, missing snapshot or snapshot two minutes
+old or older returns 503. Treat an unavailable feed as unknown and preserve
+existing discussions. Clearing the publish key disables this read as well.
+
 With COMMUNITY_OPEN_ENROLLMENT=1 on the website, the first eligible list request creates ordinary membership transactionally. Existing sanctions and roles survive. Keep the chat API private and accept only trusted internal authentication. Turn off open enrollment at the gateway to return to its explicit account list.
 
 ### Community staff roles

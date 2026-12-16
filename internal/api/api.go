@@ -43,6 +43,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("POST /internal/accounts/{account}/community", s.community)
 	a("GET /internal/community/staff-roles", s.staffRoles)
 	mux.HandleFunc("POST /internal/community/announcements", s.publishAnnouncement)
+	mux.HandleFunc("GET /internal/community/calendar", s.publicCalendar)
 	s.registerTitle(a)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 }

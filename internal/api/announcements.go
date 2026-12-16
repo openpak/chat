@@ -8,6 +8,7 @@ import (
 	"openpak/chat/internal/service"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var announcementKey = regexp.MustCompile("^[a-z0-9][a-z0-9-]{2,63}$")
@@ -41,4 +42,18 @@ func (s *Server) publishAnnouncement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, 200, map[string]any{"key": a.Key, "revision": a.Revision})
+}
+
+func (s *Server) publicCalendar(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.CommunityEnabled || s.PublishKey == "" || s.PublishKey == s.Key || subtle.ConstantTimeCompare([]byte(s.PublishKey), []byte(r.Header.Get("X-Publish-Key"))) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	cal := s.Svc.Schedule.PublicCalendar(time.Now())
+	if cal == nil || s.Svc.CommunityPaused {
+		http.Error(w, "Calendar unavailable", 503)
+		return
+	}
+	jsonOut(w, 200, cal)
 }

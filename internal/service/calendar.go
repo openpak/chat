@@ -28,9 +28,10 @@ type Event struct {
 	Remind  bool      `json:"remind,omitempty"`
 }
 type Calendar struct {
-	Checked time.Time
-	Events  []Event
-	Offline []string
+	Cancelled []string
+	Checked   time.Time
+	Events    []Event
+	Offline   []string
 }
 type Schedule struct{ latest atomic.Pointer[Calendar] }
 type gameSource struct{ label, origin string }
@@ -135,14 +136,20 @@ func collectGames(ctx context.Context, sources []gameSource, now time.Time) *Cal
 // room code, reminder or permission.
 func (cal *Calendar) addSpecials(ctx context.Context, origin, key string) {
 	var feed struct {
-		Events  []Event
-		Offline []string
+		Cancelled []string
+		Events    []Event
+		Offline   []string
 	}
 	if key == "" || !fetchCalendar(ctx, strings.TrimRight(origin, "/")+"/v1/community/calendar", key, &feed) || feed.Events == nil {
 		cal.Offline = append(cal.Offline, "Special events")
 		return
 	}
 	cal.Offline = append(cal.Offline, feed.Offline...)
+	for _, id := range feed.Cancelled {
+		if strings.HasPrefix(id, "special/") && len(id) <= 64 {
+			cal.Cancelled = append(cal.Cancelled, id)
+		}
+	}
 	for _, e := range feed.Events {
 		if !strings.HasPrefix(e.ID, "special/") || len(e.ID) > 64 || e.Title == "" || len(e.Title) > 240 || len(e.Detail) > 512 || e.Start.IsZero() || !e.End.After(e.Start) || !e.End.After(cal.Checked) {
 			continue
@@ -230,4 +237,26 @@ func (s *Service) calendar(ctx context.Context, tx pgx.Tx, id string, c *Command
 		v.Events[i].Remind = slices.Contains(saved, e.ID)
 	}
 	return nil
+}
+
+// PublicCalendar copies only the game feed, never member reminders or chat
+// data. The publisher must distinguish a missing snapshot from an empty one.
+func (s *Schedule) PublicCalendar(now time.Time) *Calendar {
+	cal := s.latest.Load()
+	if cal == nil || now.Before(cal.Checked) || now.Sub(cal.Checked) >= 2*time.Minute {
+		return nil
+	}
+	out := &Calendar{Checked: cal.Checked, Events: []Event{}, Cancelled: slices.Clone(cal.Cancelled), Offline: slices.Clone(cal.Offline)}
+	for _, e := range cal.Events {
+		if !e.End.After(now) {
+			continue
+		}
+		e.Remind = false
+		e.Channel = ""
+		if !strings.HasPrefix(e.ID, "Mario Kart 8") {
+			e.Code = ""
+		}
+		out.Events = append(out.Events, e)
+	}
+	return out
 }

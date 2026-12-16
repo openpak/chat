@@ -113,3 +113,24 @@ func TestSpecialCalendar(t *testing.T) {
 		t.Fatal(cal)
 	}
 }
+
+func TestPublicCalendar(t *testing.T) {
+	now := time.Now()
+	var s Schedule
+	if s.PublicCalendar(now) != nil {
+		t.Fatal("missing snapshot")
+	}
+	input := &Calendar{Checked: now, Events: []Event{
+		{ID: "special/abc", Code: "secret", Remind: true, Channel: "staff", End: now.Add(time.Hour)},
+		{ID: "Mario Kart 8 · Wii U/21", Code: "1234", End: now.Add(time.Hour)},
+		{ID: "expired", End: now},
+	}}
+	s.latest.Store(input)
+	cal := s.PublicCalendar(now)
+	if len(cal.Events) != 2 || cal.Events[0].Remind || cal.Events[0].Code != "" || cal.Events[0].Channel != "" || cal.Events[1].Code != "1234" || !input.Events[0].Remind {
+		t.Fatal(cal)
+	}
+	if s.PublicCalendar(now.Add(2*time.Minute)) != nil {
+		t.Fatal("stale")
+	}
+}
