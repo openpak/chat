@@ -154,12 +154,14 @@ func (s *Service) DeleteTitle(ctx context.Context, in store.Inbox, ids []int64, 
 
 // CollectTitleGarbage deletes expired title messages every interval until ctx
 // ends. Reads already skip expired rows; this keeps the table small.
-func (s *Service) CollectTitleGarbage(ctx context.Context, every time.Duration) {
+func (s *Service) CollectTitleGarbage(ctx context.Context, every time.Duration, community bool) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		if _, err := s.Store.Exec(ctx, `DELETE FROM community_reminders WHERE expires<=now()`); err != nil && ctx.Err() == nil {
-			log.Printf("chat: community reminder cleanup: %v", err)
+		if community {
+			if _, err := s.Store.Exec(ctx, `DELETE FROM community_reminders WHERE expires<=now()`); err != nil && ctx.Err() == nil {
+				log.Printf("chat: community reminder cleanup: %v", err)
+			}
 		}
 		if n, err := store.DeleteExpiredTitleMessages(ctx, s.Store, 5000); err != nil {
 			log.Printf("chat: title message gc: %v", err)

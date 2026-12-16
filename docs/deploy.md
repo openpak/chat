@@ -110,3 +110,5 @@ the necessary private channel access. To verify a role change, remove the
 test user's private channel history permission and check that the matching
 role disappears on the next read. An outage can remove synchronized roles
 until checks succeed again.
+
+Console-only deployments skip Community reminder cleanup. The reminder worker runs only when both Pakka settings enable the Community schema.

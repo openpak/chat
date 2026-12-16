@@ -69,7 +69,7 @@ func main() {
 		svc.TitleRatePerMinute = n
 	}
 	// Expired title messages are already invisible; this deletes them.
-	go svc.CollectTitleGarbage(ctx, 10*time.Minute)
+	go svc.CollectTitleGarbage(ctx, 10*time.Minute, pakkaURL != "" && pakkaKey != "")
 	internalKey := os.Getenv("CHAT_INTERNAL_KEY")
 
 	// HTTP: the website's surface.
