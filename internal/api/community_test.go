@@ -124,16 +124,16 @@ func TestCommunity(t *testing.T) {
 		t.Fatal("blocked post")
 	}
 	for _, ch := range call(b, service.Command{}, false).Channels {
-		if ch.Unread {
-			t.Fatal("blocked author triggered an unread badge")
+		if ch.Unread || ch.UnreadCount != 0 {
+			t.Fatalf("blocked author triggered an unread badge: %+v", ch)
 		}
 	}
 	call(b, join, true)
 	core.blocked = nil
 	readAll := call(b, service.Command{Action: "read_all"}, false)
 	for _, ch := range readAll.Channels {
-		if ch.Unread {
-			t.Fatal("cursor did not advance")
+		if ch.Unread || ch.UnreadCount != 0 {
+			t.Fatalf("cursor did not advance: %+v", ch)
 		}
 	}
 	exec("UPDATE community_members SET roles='{admin}' WHERE account=$1", a)
@@ -377,5 +377,89 @@ func TestPlatformLobbyDirectory(t *testing.T) {
 	snap, err := s.Svc.Community(ctx, account, service.Command{Action: "lobbies"})
 	if err != nil || len(snap.Lobbies) != len(platforms) {
 		t.Fatalf("expected %d groups, got %d: %v", len(platforms), len(snap.Lobbies), err)
+	}
+}
+
+func TestChannelUnreadCountsAndReadCursor(t *testing.T) {
+	s, core, _ := setup(t)
+	ctx := context.Background()
+	a := "11111111-1111-1111-1111-111111111111"
+	b := "22222222-2222-2222-2222-222222222222"
+	c := "33333333-3333-3333-3333-333333333333"
+	d := "44444444-4444-4444-4444-444444444444"
+	if _, err := s.Svc.Store.Exec(ctx, "TRUNCATE community_members, community_posts, community_reads CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Svc.Store.Exec(ctx, "INSERT INTO community_members(account,roles) VALUES($1,'{}'),($2,'{}'),($3,'{}'),($4,'{}')", a, b, c, d); err != nil {
+		t.Fatal(err)
+	}
+	findCh := func(snap service.Snapshot, name string) service.Channel {
+		for _, ch := range snap.Channels {
+			if ch.Name == name {
+				return ch
+			}
+		}
+		t.Fatalf("channel %q missing", name)
+		return service.Channel{}
+	}
+
+	if _, err := s.Svc.Community(ctx, a, service.Command{Action: "send", Channel: "english", Nonce: "unread-a-01", Body: "One"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Svc.Community(ctx, c, service.Command{Action: "send", Channel: "english", Nonce: "unread-c-01", Body: "Two"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Svc.Community(ctx, d, service.Command{Action: "send", Channel: "english", Nonce: "unread-d-01", Body: "Three"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blocked author 'a' excluded -> viewer 'b' sees 2 unread messages from 'c' and 'd'.
+	core.blocked = [][2]string{{b, a}}
+	snapB, err := s.Svc.Community(ctx, b, service.Command{Action: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chB := findCh(snapB, "english")
+	if !chB.Unread || chB.UnreadCount != 2 {
+		t.Fatalf("blocked-filtered unread = (%v, %d), want (true, 2)", chB.Unread, chB.UnreadCount)
+	}
+
+	// Unblocked -> viewer 'b' sees all 3 unread messages.
+	core.blocked = nil
+	snapB2, err := s.Svc.Community(ctx, b, service.Command{Action: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chB2 := findCh(snapB2, "english")
+	if !chB2.Unread || chB2.UnreadCount != 3 {
+		t.Fatalf("unblocked unread = (%v, %d), want (true, 3)", chB2.Unread, chB2.UnreadCount)
+	}
+
+	// Authors do not count their own posts as unread (`c` only sees 2 from `a` and `d`).
+	snapC, err := s.Svc.Community(ctx, c, service.Command{Action: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chC := findCh(snapC, "english"); chC.UnreadCount != 2 {
+		t.Fatalf("author c unread = %d, want 2", chC.UnreadCount)
+	}
+
+	// read(post=0) clears english; read_all clears everything.
+	readSnap, err := s.Svc.Community(ctx, b, service.Command{Action: "read", Channel: "english", Post: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chAfter := findCh(readSnap, "english"); chAfter.Unread || chAfter.UnreadCount != 0 {
+		t.Fatalf("after read(post=0): %+v", chAfter)
+	}
+	if _, err := s.Svc.Community(ctx, c, service.Command{Action: "send", Channel: "switch", Nonce: "unread-sw-01", Body: "Switch msg"}); err != nil {
+		t.Fatal(err)
+	}
+	readAllSnap, err := s.Svc.Community(ctx, b, service.Command{Action: "read_all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chSw := findCh(readAllSnap, "switch"); chSw.Unread || chSw.UnreadCount != 0 {
+		t.Fatalf("after read_all: %+v", chSw)
 	}
 }

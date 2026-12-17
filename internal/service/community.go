@@ -53,6 +53,7 @@ type Channel struct {
 	Private           bool   `json:"private"`
 	Write             bool   `json:"write"`
 	Unread            bool   `json:"unread"`
+	UnreadCount       int    `json:"unread_count,omitempty"`
 	Muted             bool   `json:"muted"`
 }
 type Post struct {
@@ -303,48 +304,73 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	for i := range v.Channels {
 		setMutes(&v.Channels[i], mutes)
 	}
-	pending := make([][]string, len(v.Channels))
-	rows, err = tx.Query(ctx, `SELECT p.channel,
- array_agg(DISTINCT author::text) FILTER(WHERE author<>$1 AND p.id>coalesce(r.cursor,0)),
- count(*) FILTER(WHERE $3 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=p.id))),
- count(*) FILTER(WHERE $3 AND NOT screened)
+	if mod {
+		modRows, err := tx.Query(ctx, `SELECT p.channel,
+ count(*) FILTER(WHERE review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=p.id)),
+ count(*) FILTER(WHERE NOT screened)
+ FROM community_posts p
+ WHERE p.channel=ANY($1) AND NOT removed AND (expires IS NULL OR expires>now()) GROUP BY p.channel`, visible)
+		if err != nil {
+			return v, err
+		}
+		for modRows.Next() {
+			var name string
+			var reports, waiting int
+			if err = modRows.Scan(&name, &reports, &waiting); err != nil {
+				modRows.Close()
+				return v, err
+			}
+			n := index[name]
+			if v.Channels[n].Manage {
+				v.Channels[n].Reports = reports
+				v.Channels[n].Pending = waiting
+			}
+		}
+		if err = modRows.Err(); err != nil {
+			return v, err
+		}
+	}
+	unreadRows, err := tx.Query(ctx, `SELECT p.channel, p.author::text, count(*)
  FROM community_posts p LEFT JOIN community_reads r ON r.channel=p.channel AND r.account=$1
- WHERE p.channel=ANY($2) AND NOT removed AND (expires IS NULL OR expires>now()) GROUP BY p.channel`, id, visible, mod)
+ WHERE p.channel=ANY($2) AND NOT p.removed AND (p.expires IS NULL OR p.expires>now())
+ AND p.author<>$1 AND p.id>coalesce(r.cursor,0)
+ GROUP BY p.channel, p.author`, id, visible)
 	if err != nil {
 		return v, err
 	}
-	for rows.Next() {
-		var name string
-		var authors []string
-		var reports, waiting int
-		if err = rows.Scan(&name, &authors, &reports, &waiting); err != nil {
-			rows.Close()
+	type unreadBucket struct {
+		channel int
+		author  string
+		count   int
+	}
+	var buckets []unreadBucket
+	for unreadRows.Next() {
+		var name, author string
+		var cnt int
+		if err = unreadRows.Scan(&name, &author, &cnt); err != nil {
+			unreadRows.Close()
 			return v, err
 		}
-		n := index[name]
-		pending[n] = authors
-		if v.Channels[n].Manage {
-			v.Channels[n].Reports = reports
-			v.Channels[n].Pending = waiting
-		}
+		buckets = append(buckets, unreadBucket{channel: index[name], author: author, count: cnt})
 	}
-	if err = rows.Err(); err != nil {
+	if err = unreadRows.Err(); err != nil {
 		return v, err
 	}
 	blocked := map[string]bool{id: false}
-	for i, authors := range pending {
-		for _, author := range authors {
-			if _, known := blocked[author]; !known {
-				b, e := s.Core.Blocked(ctx, id, author)
-				if e != nil {
-					return v, e
-				}
-				blocked[author] = b
+	for _, bkt := range buckets {
+		if bkt.count <= 0 {
+			continue
+		}
+		if _, known := blocked[bkt.author]; !known {
+			b, e := s.Core.Blocked(ctx, id, bkt.author)
+			if e != nil {
+				return v, e
 			}
-			if !blocked[author] {
-				v.Channels[i].Unread = true
-				break
-			}
+			blocked[bkt.author] = b
+		}
+		if !blocked[bkt.author] {
+			v.Channels[bkt.channel].UnreadCount += bkt.count
+			v.Channels[bkt.channel].Unread = true
 		}
 	}
 	idx := slices.IndexFunc(v.Channels, func(ch Channel) bool { return ch.Name == c.Channel })
@@ -432,6 +458,7 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 				return v, e
 			}
 			v.Channels[i].Unread = false
+			v.Channels[i].UnreadCount = 0
 		}
 		c.Action = "list"
 	}
@@ -581,6 +608,16 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 		return nil
 	case "mute", "unmute", "read":
 		if c.Action == "read" {
+			if c.Post == 0 {
+				if _, err := tx.Exec(ctx, `INSERT INTO community_reads(account,channel,cursor)
+    SELECT $1,$2,max(id) FROM community_posts WHERE channel=$2 HAVING max(id) IS NOT NULL
+    ON CONFLICT(account,channel) DO UPDATE SET cursor=greatest(community_reads.cursor,excluded.cursor)`, id, c.Channel); err != nil {
+					return err
+				}
+				ch.Unread = false
+				ch.UnreadCount = 0
+				return nil
+			}
 			tag, err := tx.Exec(ctx, `INSERT INTO community_reads(account,channel,cursor)
     SELECT $1,$2,id FROM community_posts WHERE id=$3 AND channel=$2
     ON CONFLICT(account,channel) DO UPDATE SET cursor=greatest(community_reads.cursor,excluded.cursor)`, id, c.Channel, c.Post)
@@ -591,6 +628,7 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 				return ErrCommunity
 			}
 			ch.Unread = false
+			ch.UnreadCount = 0
 			return nil
 		}
 		ch.ChannelMuted = c.Action == "mute"
