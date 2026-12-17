@@ -14,7 +14,8 @@ CHAT_TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:54329/chat?sslmode=di
 
 ## Deploying
 
-`ghcr.io/openpak/chat` on the `openpak-v*` tags, like every service. Needs
+Pushes to `main` publish `ghcr.io/openpak/chat:latest` (and `:sha-<short>`);
+`v*` tags also publish versioned tags. Needs
 Postgres (`chat` database) and the core's address + internal key. Nothing
 else — no object storage, no MongoDB.
 
