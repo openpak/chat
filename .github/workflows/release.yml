@@ -1,13 +1,15 @@
 name: release
 
-# Tag a release (v1.2.3) and this publishes ghcr.io/openpak/<repo>:1.2.3, :1.2 and :latest for
-# amd64 and arm64. Deployed hosts run podman-auto-update against :latest, so pushing a tag is
-# the deploy. Each arch builds natively on a GitHub-hosted runner and pushes by digest only;
-# the publish job then writes the one multi-arch manifest under the release tags.
+# Pushes to main publish ghcr.io/openpak/<repo>:latest (and :sha-<short>); tagging a release
+# (v1.2.3) publishes :1.2.3, :1.2 and :latest for amd64 and arm64. Deployed hosts run
+# podman-auto-update against :latest, so pushing to main or tagging a release is the deploy.
+# Each arch builds natively on a GitHub-hosted runner and pushes by digest only; the publish
+# job then writes the one multi-arch manifest under the target tags.
 #
 # Manual run with dry_run=true builds both arches and pushes nothing.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -98,16 +100,20 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           TAGS=""
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            VER="${GITHUB_REF_NAME#v}"
-            case "$VER" in
-              *-*)
-                # Pre-release / RC tag (e.g. v1.2.3-rc.1): immutable candidate only, never updates :latest
-                TAGS="$VER"
-                ;;
-              *)
-                TAGS="$VER $(echo "$VER" | cut -d. -f1,2) latest"
-                ;;
-            esac
+            if [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+              TAGS="sha-${SHORT_SHA} latest"
+            else
+              VER="${GITHUB_REF_NAME#v}"
+              case "$VER" in
+                *-*)
+                  # Pre-release / RC tag (e.g. v1.2.3-rc.1): immutable candidate only, never updates :latest
+                  TAGS="$VER"
+                  ;;
+                *)
+                  TAGS="$VER $(echo "$VER" | cut -d. -f1,2) latest"
+                  ;;
+              esac
+            fi
           else
             # Manual workflow_dispatch: immutable sha candidate unless promote_latest=true
             TAGS="sha-${SHORT_SHA}"
