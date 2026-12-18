@@ -13,7 +13,7 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var c service.Command
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6<<20))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&c) != nil {
 		jsonOut(w, 400, map[string]string{"error": "invalid command"})

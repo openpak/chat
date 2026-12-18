@@ -152,7 +152,7 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request) {
 		DedupKey   string `json:"dedup_key"`
 		ReplyTo    int64  `json:"reply_to"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6<<20)).Decode(&in); err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
 		return
 	}
@@ -193,7 +193,7 @@ func (s *Server) eraseAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Action, Value string }
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&in) != nil {
+	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 6<<20)).Decode(&in) != nil {
 		jsonOut(w, 400, map[string]string{"error": "invalid change"})
 		return
 	}
@@ -220,7 +220,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) groups(w http.ResponseWriter, r *http.Request) {
 	var c service.GroupCommand
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1500000)).Decode(&c) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 6<<20)).Decode(&c) != nil {
 		jsonOut(w, 400, map[string]string{"error": "invalid command"})
 		return
 	}
