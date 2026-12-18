@@ -122,7 +122,7 @@ func collectGames(ctx context.Context, sources []gameSource, now time.Time) *Cal
 			if cup.End.After(now) {
 				e.Code = cup.Code
 			}
-			if len(cup.Scores) == 2 {
+			if len(cup.Scores) >= 2 {
 				e.Detail = fmt.Sprintf("Team scores · %d – %d", cup.Scores[0], cup.Scores[1])
 			}
 			cal.Events = append(cal.Events, e)

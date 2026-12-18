@@ -44,6 +44,31 @@ func TestGameCalendar(t *testing.T) {
 	}
 }
 
+func TestGameCalendarTeamScores(t *testing.T) {
+	now := time.Now().UTC()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{
+			map[string]any{"id": 1, "official": true, "start": start, "end": end, "name": "Four", "team_scores": []int{420, 380, 7, 6}},
+			map[string]any{"id": 2, "official": true, "start": start, "end": end, "name": "Zero", "team_scores": []int{0, 0, 0, 0}},
+			map[string]any{"id": 3, "official": true, "start": start, "end": end, "name": "Two", "team_scores": []int{10, 20}},
+			map[string]any{"id": 4, "official": true, "start": start, "end": end, "name": "One", "team_scores": []int{10}},
+			map[string]any{"id": 5, "official": true, "start": start, "end": end, "name": "None"},
+		}})
+	}))
+	defer source.Close()
+	c := collectGames(t.Context(), []gameSource{{"Switch", source.URL}}, now)
+	want := []string{"Team scores · 420 – 380", "Team scores · 0 – 0", "Team scores · 10 – 20", "", ""}
+	if len(c.Events) != len(want) {
+		t.Fatalf("got %d events, want %d: %+v", len(c.Events), len(want), c.Events)
+	}
+	for i, w := range want {
+		if c.Events[i].Detail != w {
+			t.Errorf("event %d (%s): got detail %q, want %q", i, c.Events[i].Title, c.Events[i].Detail, w)
+		}
+	}
+}
+
 func TestEventRoomAndReminder(t *testing.T) {
 	url := os.Getenv("CHAT_POLICY_TEST_DATABASE_URL")
 	if url == "" {
