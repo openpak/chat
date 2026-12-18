@@ -81,3 +81,46 @@ func (s *Server) enrollCommunity(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, map[string]any{"enrolled": n})
 }
+
+func (s *Server) memberModeration(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !s.CommunityEnabled {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := s.Svc.MemberModeration(r.Context(), r.PathValue("account"))
+	if err != nil {
+		failWith(w, err)
+		return
+	}
+	jsonOut(w, 200, info)
+}
+
+func (s *Server) moderateMember(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !s.CommunityEnabled {
+		http.NotFound(w, r)
+		return
+	}
+	var in struct {
+		Actor  string `json:"actor"`
+		Action string `json:"action"`
+		Hours  int    `json:"hours"`
+		Reason string `json:"reason"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		jsonOut(w, 400, map[string]string{"error": "invalid moderation payload"})
+		return
+	}
+	info, err := s.Svc.ModerateMember(r.Context(), in.Actor, r.PathValue("account"), in.Action, in.Hours, in.Reason)
+	switch {
+	case errors.Is(err, service.ErrForbiddenMod):
+		jsonOut(w, 403, map[string]string{"error": "moderation forbidden"})
+	case errors.Is(err, service.ErrInvalidMod):
+		jsonOut(w, 400, map[string]string{"error": "invalid moderation action or reason"})
+	case err != nil:
+		failWith(w, err)
+	default:
+		jsonOut(w, 200, info)
+	}
+}

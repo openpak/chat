@@ -107,3 +107,82 @@ func TestCommunityEnroll(t *testing.T) {
 		t.Fatalf("paused enroll = %d: %s", w3.Code, w3.Body.String())
 	}
 }
+
+func TestMemberModeration(t *testing.T) {
+	s, _, key := setup(t)
+	s.CommunityEnabled = true
+	mux := http.NewServeMux()
+	s.Register(mux)
+
+	adminID := "11111111-1111-1111-1111-111111111111"
+	modID := "22222222-2222-2222-2222-222222222222"
+	mod2ID := "22222222-2222-2222-2222-222222222223"
+	memberID := "33333333-3333-3333-3333-333333333333"
+	unenrolledID := "44444444-4444-4444-4444-444444444444"
+
+	if _, err := s.Svc.Store.Exec(t.Context(), `TRUNCATE community_members CASCADE;
+ INSERT INTO community_members(account, roles) VALUES
+ ('`+adminID+`', '{admin}'),
+ ('`+modID+`', '{moderator}'),
+ ('`+mod2ID+`', '{moderator}'),
+ ('`+memberID+`', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+
+	getInfo := func(target string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/internal/community/members/"+target, nil)
+		r.Header.Set("X-Internal-Key", key)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	postMod := func(target string, payload any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(payload)
+		r := httptest.NewRequest(http.MethodPost, "/internal/community/members/"+target+"/moderate", bytes.NewReader(b))
+		r.Header.Set("X-Internal-Key", key)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+
+	// Unenrolled UUID returns enrolled=false cleanly.
+	wUn := getInfo(unenrolledID)
+	if wUn.Code != 200 || !strings.Contains(wUn.Body.String(), `"enrolled":false`) {
+		t.Fatalf("unenrolled = %d: %s", wUn.Code, wUn.Body.String())
+	}
+
+	// Regular member cannot moderate anyone; mod cannot warn admin or peer mod or self.
+	if w := postMod(memberID, map[string]any{"actor": memberID, "action": "warn", "reason": "nope"}); w.Code != 403 {
+		t.Fatalf("member actor = %d: %s", w.Code, w.Body.String())
+	}
+	if w := postMod(adminID, map[string]any{"actor": modID, "action": "warn", "reason": "nope"}); w.Code != 403 {
+		t.Fatalf("mod on admin = %d: %s", w.Code, w.Body.String())
+	}
+	if w := postMod(mod2ID, map[string]any{"actor": modID, "action": "warn", "reason": "nope"}); w.Code != 403 {
+		t.Fatalf("mod on mod = %d: %s", w.Code, w.Body.String())
+	}
+	if w := postMod(modID, map[string]any{"actor": modID, "action": "warn", "reason": "nope"}); w.Code != 403 {
+		t.Fatalf("self mod = %d: %s", w.Code, w.Body.String())
+	}
+	if w := postMod(memberID, map[string]any{"actor": modID, "action": "warn", "reason": "   "}); w.Code != 400 {
+		t.Fatalf("blank reason = %d: %s", w.Code, w.Body.String())
+	}
+
+	// Mod warns member and restricts for 24h; admin lifts restriction and can warn a moderator.
+	wWarn := postMod(memberID, map[string]any{"actor": modID, "action": "warn", "reason": "Be polite in lobby chat"})
+	if wWarn.Code != 200 || !strings.Contains(wWarn.Body.String(), `"warnings_count":1`) {
+		t.Fatalf("warn = %d: %s", wWarn.Code, wWarn.Body.String())
+	}
+	wMute := postMod(memberID, map[string]any{"actor": modID, "action": "restrict", "hours": 24, "reason": "Repeated spam"})
+	if wMute.Code != 200 || !strings.Contains(wMute.Body.String(), `"restricted":true`) {
+		t.Fatalf("restrict = %d: %s", wMute.Code, wMute.Body.String())
+	}
+	wLift := postMod(memberID, map[string]any{"actor": adminID, "action": "restore", "reason": "Appealed"})
+	if wLift.Code != 200 || !strings.Contains(wLift.Body.String(), `"restricted":false`) {
+		t.Fatalf("restore = %d: %s", wLift.Code, wLift.Body.String())
+	}
+	wModWarn := postMod(modID, map[string]any{"actor": adminID, "action": "warn", "reason": "Review escalated report first"})
+	if wModWarn.Code != 200 || !strings.Contains(wModWarn.Body.String(), `"warnings_count":1`) {
+		t.Fatalf("admin on mod = %d: %s", wModWarn.Code, wModWarn.Body.String())
+	}
+}

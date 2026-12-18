@@ -3,11 +3,37 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var (
+	ErrForbiddenMod = errors.New("forbidden")
+	ErrInvalidMod   = errors.New("invalid moderation request")
+)
+
+type ModerationAction struct {
+	At     time.Time `json:"at"`
+	Action string    `json:"action"`
+	Hours  int       `json:"hours,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	Actor  string    `json:"actor,omitempty"`
+}
+
+type MemberModerationInfo struct {
+	AccountID       string             `json:"account_id"`
+	Enrolled        bool               `json:"enrolled"`
+	Roles           []string           `json:"roles"`
+	Restricted      bool               `json:"restricted"`
+	RestrictedUntil *time.Time         `json:"restricted_until,omitempty"`
+	NoticesCount    int                `json:"notices_count"`
+	WarningsCount   int                `json:"warnings_count"`
+	RecentActions   []ModerationAction `json:"recent_actions"`
+}
 
 // StaffRoles is a private projection for the website. Never enroll a user
 // or copy custom roles, messages, channel lists or moderation events.
@@ -104,4 +130,159 @@ func (s *Service) EnrollCommunityMembers(ctx context.Context, accounts []string)
 		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// MemberModeration returns community roles, mute status, and warning/restriction history for an account.
+func (s *Service) MemberModeration(ctx context.Context, accountID string) (MemberModerationInfo, error) {
+	id := strings.ToLower(strings.TrimSpace(accountID))
+	if !uuidRE.MatchString(id) {
+		return MemberModerationInfo{}, ErrBadAccount
+	}
+	info := MemberModerationInfo{
+		AccountID:     id,
+		Roles:         []string{},
+		RecentActions: []ModerationAction{},
+	}
+	if s.Store == nil {
+		return info, errors.New("community store unavailable")
+	}
+	var until *time.Time
+	var restricted bool
+	err := s.Store.QueryRow(ctx, `SELECT roles, restricted_until, coalesce(restricted_until>now(), false)
+ FROM community_members WHERE account=$1`, id).Scan(&info.Roles, &until, &restricted)
+	if err == nil {
+		info.Enrolled = true
+		if restricted && until != nil {
+			u := until.UTC()
+			info.Restricted = true
+			info.RestrictedUntil = &u
+		}
+		if info.Roles == nil {
+			info.Roles = []string{}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return info, err
+	}
+
+	if err := s.Store.QueryRow(ctx, `SELECT count(*) FROM community_notices WHERE account=$1 AND status<>'reversed'`, id).Scan(&info.NoticesCount); err != nil {
+		return info, err
+	}
+	if err := s.Store.QueryRow(ctx, `SELECT count(*) FROM community_warnings WHERE account=$1 AND action='warn'`, id).Scan(&info.WarningsCount); err != nil {
+		return info, err
+	}
+	rows, err := s.Store.Query(ctx, `SELECT created, action, hours, reason, coalesce(actor::text, '')
+ FROM community_warnings WHERE account=$1 ORDER BY created DESC, id DESC LIMIT 10`, id)
+	if err != nil {
+		return info, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row ModerationAction
+		if err := rows.Scan(&row.At, &row.Action, &row.Hours, &row.Reason, &row.Actor); err != nil {
+			return info, err
+		}
+		row.At = row.At.UTC()
+		info.RecentActions = append(info.RecentActions, row)
+	}
+	return info, rows.Err()
+}
+
+// ModerateMember records a warning, temporary restriction (mute), or lift against a community member.
+func (s *Service) ModerateMember(ctx context.Context, actorID, targetID, action string, hours int, reason string) (MemberModerationInfo, error) {
+	actor := strings.ToLower(strings.TrimSpace(actorID))
+	target := strings.ToLower(strings.TrimSpace(targetID))
+	if !uuidRE.MatchString(actor) || !uuidRE.MatchString(target) {
+		return MemberModerationInfo{}, ErrBadAccount
+	}
+	if actor == target {
+		return MemberModerationInfo{}, ErrForbiddenMod
+	}
+
+	action = strings.ToLower(strings.TrimSpace(action))
+	cleanReason := strings.TrimSpace(reason)
+	switch action {
+	case "warn":
+		if cleanReason == "" || len(cleanReason) > 500 {
+			return MemberModerationInfo{}, ErrInvalidMod
+		}
+		hours = 0
+	case "restrict":
+		if cleanReason == "" || len(cleanReason) > 500 || hours < 1 || hours > 8760 {
+			return MemberModerationInfo{}, ErrInvalidMod
+		}
+	case "restore":
+		if cleanReason == "" {
+			cleanReason = "Restriction lifted"
+		} else if len(cleanReason) > 500 {
+			return MemberModerationInfo{}, ErrInvalidMod
+		}
+		hours = 0
+	default:
+		return MemberModerationInfo{}, ErrInvalidMod
+	}
+	if s.Store == nil {
+		return MemberModerationInfo{}, errors.New("community store unavailable")
+	}
+
+	tx, err := s.Store.Begin(ctx)
+	if err != nil {
+		return MemberModerationInfo{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var actorRoles []string
+	var actorRestricted bool
+	if err := tx.QueryRow(ctx, `SELECT roles, coalesce(restricted_until>now(), false) FROM community_members WHERE account=$1`, actor).Scan(&actorRoles, &actorRestricted); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return MemberModerationInfo{}, ErrForbiddenMod
+		}
+		return MemberModerationInfo{}, err
+	}
+	isAdmin := slices.Contains(actorRoles, "admin")
+	isMod := slices.Contains(actorRoles, "moderator")
+	if actorRestricted || (!isAdmin && !isMod) {
+		return MemberModerationInfo{}, ErrForbiddenMod
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO community_members(account, roles, welcome_pending) VALUES($1, '{}'::text[], true) ON CONFLICT (account) DO NOTHING`, target); err != nil {
+		return MemberModerationInfo{}, err
+	}
+	var targetRoles []string
+	if err := tx.QueryRow(ctx, `SELECT roles FROM community_members WHERE account=$1 FOR UPDATE`, target).Scan(&targetRoles); err != nil {
+		return MemberModerationInfo{}, err
+	}
+	if slices.Contains(targetRoles, "admin") {
+		return MemberModerationInfo{}, ErrForbiddenMod
+	}
+	if slices.Contains(targetRoles, "moderator") && !isAdmin {
+		return MemberModerationInfo{}, ErrForbiddenMod
+	}
+
+	if action == "restrict" {
+		if _, err := tx.Exec(ctx, `UPDATE community_members SET restricted_until=now() + ($2::int * interval '1 hour') WHERE account=$1`, target, hours); err != nil {
+			return MemberModerationInfo{}, err
+		}
+	} else if action == "restore" {
+		if _, err := tx.Exec(ctx, `UPDATE community_members SET restricted_until=NULL WHERE account=$1`, target); err != nil {
+			return MemberModerationInfo{}, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO community_warnings(account, actor, action, hours, reason) VALUES($1, $2, $3, $4, $5)`,
+		target, actor, action, hours, cleanReason); err != nil {
+		return MemberModerationInfo{}, err
+	}
+	auditAction := action
+	if action == "restrict" {
+		auditAction = fmt.Sprintf("restrict:%dh", hours)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO community_audit(actor, action, subject, channel) VALUES($1, $2, $3, 'profile')`,
+		actor, auditAction, target); err != nil {
+		return MemberModerationInfo{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return MemberModerationInfo{}, err
+	}
+	return s.MemberModeration(ctx, target)
 }

@@ -90,4 +90,13 @@ CREATE TABLE IF NOT EXISTS community_reminders(
 CREATE TABLE IF NOT EXISTS community_announcements(
  key text PRIMARY KEY,revision integer NOT NULL,title text NOT NULL,body text NOT NULL,
  updated timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS community_warnings (
+ id bigserial PRIMARY KEY,
+ account uuid NOT NULL REFERENCES community_members ON DELETE CASCADE,
+ actor uuid REFERENCES community_members ON DELETE SET NULL,
+ action text NOT NULL DEFAULT 'warn',
+ hours integer NOT NULL DEFAULT 0,
+ reason text NOT NULL,
+ created timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS community_warnings_account ON community_warnings(account,created DESC);
 `
