@@ -122,6 +122,19 @@ func TestPrivateWarningAndAppeal(t *testing.T) {
 	if _, err = s.Community(ctx, author, Command{Action: "reverse", Post: post}); err == nil {
 		t.Fatal("self reversal")
 	}
+	var appealCheck Snapshot
+	txCheck, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cases(ctx, txCheck, reviewer, Command{Action: "queue", Channel: "english"}, true, &appealCheck); err != nil {
+		_ = txCheck.Rollback(ctx)
+		t.Fatal(err)
+	}
+	_ = txCheck.Rollback(ctx)
+	if len(appealCheck.Appeals) != 1 || appealCheck.Appeals[0].Author != author || appealCheck.Appeals[0].PostBody != "fixture" {
+		t.Fatalf("unexpected moderator appeal queue: appeals=%+v", appealCheck.Appeals)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

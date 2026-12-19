@@ -168,6 +168,47 @@ func TestCommunity(t *testing.T) {
 	grant.Action = "revoke"
 	call(a, grant, false)
 	call(b, service.Command{Channel: "development"}, true)
+	preQueue := call(c, service.Command{Action: "queue", Channel: cmd.Channel}, false)
+	if len(preQueue.Posts) != 1 || !preQueue.Posts[0].Pending {
+		t.Fatalf("expected unscreened post in queue with pending=true, got %+v", preQueue.Posts)
+	}
+	if nonModPosts := call(b, service.Command{Channel: cmd.Channel}, false).Posts; len(nonModPosts) == 0 || nonModPosts[0].Pending {
+		t.Fatalf("pending flag leaked to non-moderator: %+v", nonModPosts)
+	}
+	unscreenedCmd := service.Command{Action: "send", Channel: cmd.Channel, Body: "pending check", Nonce: "pending-check-nonce"}
+	unscreenedSnap := call(a, unscreenedCmd, false)
+	var unscreenedID int64
+	for _, p := range unscreenedSnap.Posts {
+		if p.Body == "pending check" {
+			unscreenedID = p.ID
+		}
+	}
+	if unscreenedID == 0 {
+		t.Fatal("failed to find unscreened post")
+	}
+	if q := call(c, service.Command{Action: "queue", Channel: cmd.Channel}, false); len(q.Posts) != 2 || !q.Posts[0].Pending || !q.Posts[1].Pending {
+		t.Fatalf("expected both unscreened posts in queue: %+v", q.Posts)
+	}
+	call(c, service.Command{Action: "dismiss", Channel: cmd.Channel, Post: unscreenedID}, false)
+	if q := call(c, service.Command{Action: "queue", Channel: cmd.Channel}, false); len(q.Posts) != 1 || q.Posts[0].ID != id {
+		t.Fatalf("dismiss did not clear pending post: %+v", q.Posts)
+	}
+	exec("INSERT INTO community_notices(post,account,category,issued,strikes,hours,status) VALUES($1,$2,'spam',now(),1,0,'appealed')", unscreenedID, a)
+	if q := call(c, service.Command{Action: "queue", Channel: cmd.Channel}, false); len(q.Appeals) != 1 || q.Appeals[0].Author != a || q.Appeals[0].PostBody != "pending check" {
+		t.Fatalf("expected appeal context in queue: %+v", q.Appeals)
+	} else {
+		var appealsCount int
+		for _, ch := range q.Channels {
+			if ch.Name == cmd.Channel {
+				appealsCount = ch.Appeals
+			}
+		}
+		if appealsCount != 1 {
+			t.Fatalf("expected channel appeals=1, got %d", appealsCount)
+		}
+	}
+	exec("DELETE FROM community_notices WHERE post=$1", unscreenedID)
+	call(c, service.Command{Action: "remove", Channel: cmd.Channel, Post: unscreenedID}, false)
 	monitor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/moderation/community" || r.Header.Get("X-Internal-Key") != "test-key" {
 			t.Error("wrong moderation destination")
@@ -199,8 +240,11 @@ func TestCommunity(t *testing.T) {
 	queue := service.Command{Action: "queue", Channel: cmd.Channel}
 	call(b, queue, true)
 	result := call(c, queue, false)
-	if len(result.Posts) != 1 || !result.Posts[0].Reported {
-		t.Fatal("missing review")
+	if len(result.Posts) != 1 || !result.Posts[0].Reported || result.Posts[0].ReportCount != 1 || result.Posts[0].Pending {
+		t.Fatalf("missing review/report_count: %+v", result.Posts)
+	}
+	if nonModPosts := call(b, service.Command{Channel: cmd.Channel}, false).Posts; len(nonModPosts) == 0 || nonModPosts[0].ReportCount != 0 {
+		t.Fatalf("report_count leaked to non-moderator: %+v", nonModPosts)
 	}
 	exec("UPDATE community_members SET restricted_until=now()+interval '1 hour' WHERE account=$1", c)
 	call(c, react, true)

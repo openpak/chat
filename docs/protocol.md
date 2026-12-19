@@ -122,11 +122,17 @@ Polling returns up to 50 posts in chronological order. Use a disposable
 database for CHAT_TEST_DATABASE_URL. Tests reset the schema's message tables.
 
 Moderators can request queue for a visible channel to list unresolved
-reports and Pakka flags, urgent first. Reports remain scoped to channel
-membership. The review queue does not include player-to-player DMs.
+reports, Pakka flags, and unscreened posts awaiting screening (urgent flags
+first, then reports/reviews, then pending unscreened posts). Queued posts
+expose `pending` and `report_count` only to moderators; non-moderators do not
+see those fields. Dismissing a queued post clears its reports and review flag
+and marks it screened. Reports remain scoped to channel membership. The review
+queue does not include player-to-player DMs.
 
 The notices list belongs to the current account. The appeals list belongs
-to eligible reviewers of the selected channel. Submit appeal with the
+to eligible reviewers of the selected channel, includes the appealed member
+`author` and `post_body` context, and is counted on managed channels via
+`appeals` (excluding the reviewer's own account). Submit appeal with the
 original post ID. A different moderator with channel access can reverse
 or uphold the warning. The inbox entry and temporary restriction commit
 together. Reversals replay history and cannot increase an active restriction.

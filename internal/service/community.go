@@ -49,6 +49,7 @@ type Channel struct {
 	Slow              int    `json:"slow"`
 	Pending           int    `json:"pending,omitempty"`
 	Reports           int    `json:"reports,omitempty"`
+	Appeals           int    `json:"appeals,omitempty"`
 	Name              string `json:"name"`
 	Private           bool   `json:"private"`
 	Write             bool   `json:"write"`
@@ -57,24 +58,26 @@ type Channel struct {
 	Muted             bool   `json:"muted"`
 }
 type Post struct {
-	Filename string     `json:"filename,omitempty"`
-	Size     int        `json:"size,omitempty"`
-	Event    string     `json:"event,omitempty"`
-	Expires  *time.Time `json:"expires,omitempty"`
-	Own      bool       `json:"own,omitempty"`
-	Pinned   bool       `json:"pinned,omitempty"`
-	Likes    int        `json:"likes,omitempty"`
-	Liked    bool       `json:"liked,omitempty"`
-	Review   string     `json:"review,omitempty"`
-	ID       int64      `json:"id"`
-	Author   string     `json:"author"`
-	Body     string     `json:"body"`
-	Created  time.Time  `json:"created"`
-	Reply    int64      `json:"reply,omitempty"`
-	Capacity int        `json:"capacity,omitempty"`
-	Players  int        `json:"players,omitempty"`
-	Joined   bool       `json:"joined,omitempty"`
-	Reported bool       `json:"reported,omitempty"`
+	Filename    string     `json:"filename,omitempty"`
+	Size        int        `json:"size,omitempty"`
+	Event       string     `json:"event,omitempty"`
+	Expires     *time.Time `json:"expires,omitempty"`
+	Own         bool       `json:"own,omitempty"`
+	Pinned      bool       `json:"pinned,omitempty"`
+	Likes       int        `json:"likes,omitempty"`
+	Liked       bool       `json:"liked,omitempty"`
+	Review      string     `json:"review,omitempty"`
+	ID          int64      `json:"id"`
+	Author      string     `json:"author"`
+	Body        string     `json:"body"`
+	Created     time.Time  `json:"created"`
+	Reply       int64      `json:"reply,omitempty"`
+	Capacity    int        `json:"capacity,omitempty"`
+	Players     int        `json:"players,omitempty"`
+	Joined      bool       `json:"joined,omitempty"`
+	Reported    bool       `json:"reported,omitempty"`
+	Pending     bool       `json:"pending,omitempty"`
+	ReportCount int        `json:"report_count,omitempty"`
 }
 type Announcement struct {
 	Key      string `json:"key"`
@@ -329,6 +332,31 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 		if err = modRows.Err(); err != nil {
 			return v, err
 		}
+		modRows.Close()
+		appealRows, err := tx.Query(ctx, `SELECT p.channel, count(*)
+ FROM community_notices n
+ JOIN community_posts p ON p.id = n.post
+ WHERE n.status = 'appealed' AND n.account <> $1 AND p.channel = ANY($2)
+ GROUP BY p.channel`, id, visible)
+		if err != nil {
+			return v, err
+		}
+		for appealRows.Next() {
+			var name string
+			var cnt int
+			if err = appealRows.Scan(&name, &cnt); err != nil {
+				appealRows.Close()
+				return v, err
+			}
+			n := index[name]
+			if v.Channels[n].Manage {
+				v.Channels[n].Appeals = cnt
+			}
+		}
+		if err = appealRows.Err(); err != nil {
+			return v, err
+		}
+		appealRows.Close()
 	}
 	unreadRows, err := tx.Query(ctx, `SELECT p.channel, p.author::text, count(*)
  FROM community_posts p LEFT JOIN community_reads r ON r.channel=p.channel AND r.account=$1
@@ -551,11 +579,17 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
  CASE WHEN $3 THEN review ELSE '' END,id,author::text,body,created,coalesce(reply,0),capacity,
  (SELECT count(*) FROM community_attendees WHERE post=id),
  EXISTS(SELECT 1 FROM community_attendees WHERE post=id AND account=$2),
- $3 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id))
+ $3 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id)),
+ $3 AND NOT screened,
+ CASE WHEN $3 THEN (SELECT count(*) FROM community_reports WHERE post=id) ELSE 0 END
  FROM community_posts WHERE channel=$1 AND NOT removed AND (expires IS NULL OR expires>now())
- AND (NOT $4 OR review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id))
+ AND (NOT $4 OR review<>'' OR NOT screened OR EXISTS(SELECT 1 FROM community_reports WHERE post=id))
  AND ($5::bigint=0 OR id<$5) AND ($6::text='' OR strpos(lower(body),lower($6))>0)
- ORDER BY CASE WHEN $4 AND review='urgent' THEN 0 ELSE 1 END,id DESC LIMIT 51`, c.Channel, id, mod, queue, c.Before, strings.TrimSpace(c.Search))
+ ORDER BY CASE
+   WHEN $4 AND review='urgent' THEN 0
+   WHEN $4 AND (review<>'' OR EXISTS(SELECT 1 FROM community_reports WHERE post=id)) THEN 1
+   ELSE 2
+ END,id DESC LIMIT 51`, c.Channel, id, mod, queue, c.Before, strings.TrimSpace(c.Search))
 	if err != nil {
 		return v, err
 	}
@@ -704,7 +738,7 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 		} else {
 			_, err = tx.Exec(ctx, `DELETE FROM community_reports WHERE post=$1`, c.Post)
 			if err == nil {
-				_, err = tx.Exec(ctx, `UPDATE community_posts SET review='' WHERE id=$1`, c.Post)
+				_, err = tx.Exec(ctx, `UPDATE community_posts SET review='', screened=true WHERE id=$1`, c.Post)
 			}
 		}
 		if err == nil {

@@ -15,6 +15,8 @@ type Notice struct {
 	Count    int        `json:"count"`
 	Until    *time.Time `json:"until,omitempty"`
 	Status   string     `json:"status"`
+	Author   string     `json:"author,omitempty"`
+	PostBody string     `json:"post_body,omitempty"`
 }
 
 const piracyBanHours = 24 * 365 * 10
@@ -241,7 +243,7 @@ func cases(ctx context.Context, tx pgx.Tx, id string, c Command, mod bool, v *Sn
 			return err
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT post,category,issued,strikes,CASE WHEN hours>0 AND status<>'reversed' THEN issued+hours*interval '1 hour' END,status FROM community_notices WHERE account=$1 ORDER BY issued DESC LIMIT 50`, id)
+	rows, err := tx.Query(ctx, `SELECT post,category,issued,strikes,CASE WHEN hours>0 AND status<>'reversed' THEN issued+hours*interval '1 hour' END,status,'','' FROM community_notices WHERE account=$1 ORDER BY issued DESC LIMIT 50`, id)
 	if err != nil {
 		return err
 	}
@@ -252,8 +254,8 @@ func cases(ctx context.Context, tx pgx.Tx, id string, c Command, mod bool, v *Sn
 	if !mod {
 		return nil
 	}
-	rows, err = tx.Query(ctx, `SELECT post,category,issued,strikes,NULL::timestamptz,status FROM community_notices n JOIN community_posts p ON p.id=n.post
- WHERE status='appealed' AND p.channel=$1 AND n.account<>$2 ORDER BY issued LIMIT 50`, c.Channel, id)
+	rows, err = tx.Query(ctx, `SELECT n.post,n.category,n.issued,n.strikes,NULL::timestamptz,n.status,n.account::text,p.body FROM community_notices n JOIN community_posts p ON p.id=n.post
+ WHERE n.status='appealed' AND p.channel=$1 AND n.account<>$2 ORDER BY n.issued LIMIT 50`, c.Channel, id)
 	if err != nil {
 		return err
 	}
