@@ -74,7 +74,13 @@ func main() {
 
 	// HTTP: the website's surface.
 	mux := http.NewServeMux()
-	(&api.Server{PublishKey: os.Getenv("CHAT_COMMUNITY_PUBLISH_KEY"), Svc: svc, Key: internalKey, CommunityEnabled: pakkaURL != "" && pakkaKey != ""}).Register(mux)
+	(&api.Server{
+		PublishKey:       os.Getenv("CHAT_COMMUNITY_PUBLISH_KEY"),
+		PakkaAccountID:   os.Getenv("CHAT_PAKKA_ACCOUNT_ID"),
+		Svc:              svc,
+		Key:              internalKey,
+		CommunityEnabled: pakkaURL != "" && pakkaKey != "",
+	}).Register(mux)
 	httpAddr := env("CHAT_HTTP_ADDR", "127.0.0.1:20130")
 	httpSrv := &http.Server{Addr: httpAddr, Handler: httplog.Middleware(mux)}
 	grpcAddr := env("CHAT_GRPC_ADDR", "127.0.0.1:20131")

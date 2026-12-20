@@ -63,6 +63,12 @@ Community pilot access rules require PostgreSQL 15 or newer. See
 [protocol](docs/protocol.md) for rule precedence, history and moderation.
 
 Updates accepts reviewed announcements with a separate, optional write key.
+The same `X-Publish-Key` credential (`CHAT_COMMUNITY_PUBLISH_KEY`) also serves
+`GET` and `POST /internal/community/help-entries` (strictly scoped to public
+writable `support` help channels, excluding `bugs` and `suggestions`) so Pakka
+can idempotently publish and index official troubleshooting topics across all
+localized Help forum channels under `CHAT_PAKKA_ACCOUNT_ID` (defaulting to
+`PakkaOfficial`).
 See [deployment](docs/deploy.md) for setup and revocation.
 
 Regular Community sends may include a filename and base64 attachment (PNG,

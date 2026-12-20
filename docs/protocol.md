@@ -176,6 +176,24 @@ key and revision. Conflicting, stale or skipped revisions return 409.
 No channel, sender or private audience can be supplied. The updates view
 returns the newest public bulletins in announcements.
 
+### Pakka Help Forum Entries
+
+GET and POST /internal/community/help-entries require the same X-Publish-Key
+and an enabled pilot. Access is restricted to public, writable `support`
+channels excluding `bugs` and `suggestions` (e.g. `help`, `ayuda`, `ajuda`,
+`помощь`).
+
+- `GET /internal/community/help-entries` (optional `channel` and `limit`,
+  default 200, max 500) returns the active public help channels and non-removed
+  root topics (`id`, `channel`, `key`, `body`, `pinned`, `official`, `replies`,
+  `created`) without private channels, author UUIDs, or attachments.
+- `POST /internal/community/help-entries` accepts JSON with `channel`,
+  `key` (`^[a-z0-9][a-z0-9-]{2,80}$`), `body` (1–4000 bytes) and `pin` (bool).
+  Entries are stored under `CHAT_PAKKA_ACCOUNT_ID` (defaulting to
+  `PakkaOfficial`) with per-channel deterministic nonce `help:<channel>:<key>`
+  and `screened=true`. Repeated keys update the existing topic in place while
+  preserving its numeric post ID.
+
 A general member view grant cannot expose a private channel. Use a named
 role or individual exception for restricted access.
 

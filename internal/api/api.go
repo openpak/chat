@@ -25,6 +25,7 @@ import (
 
 type Server struct {
 	PublishKey       string
+	PakkaAccountID   string
 	CommunityEnabled bool
 	Svc              *service.Service
 	Key              string
@@ -48,6 +49,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	a("POST /internal/community/members/{account}/moderate", s.moderateMember)
 	mux.HandleFunc("POST /internal/community/announcements", s.publishAnnouncement)
 	mux.HandleFunc("GET /internal/community/calendar", s.publicCalendar)
+	mux.HandleFunc("GET /internal/community/help-entries", s.listHelpForumEntries)
+	mux.HandleFunc("POST /internal/community/help-entries", s.upsertHelpForumEntry)
 	s.registerTitle(a)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 }
