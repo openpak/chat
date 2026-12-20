@@ -89,6 +89,10 @@ type ActivityEntry struct {
 	At      time.Time `json:"at"`
 	Channel string    `json:"channel"`
 	Action  string    `json:"action"`
+	Actor   string    `json:"actor,omitempty"`
+	Subject string    `json:"subject,omitempty"`
+	Post    int64     `json:"post,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
 }
 type Snapshot struct {
 	Welcome       bool                  `json:"welcome,omitempty"`
@@ -259,8 +263,8 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 			return Snapshot{Scopes: scopes, Roles: v.Roles}, nil
 		}
 		if len(managed) > 0 {
-			records, e := tx.Query(ctx, `SELECT created,channel,split_part(action,':',1) FROM community_audit
-    WHERE channel=ANY($1) AND split_part(action,':',1) IN ('remove','dismiss','pin','unpin','warn','restrict','restore','uphold','reverse','slow','channel','category','allow_role','deny_role')
+			records, e := tx.Query(ctx, `SELECT created,channel,split_part(action,':',1),coalesce(actor::text,''),coalesce(subject::text,''),coalesce(post,0),CASE WHEN position(':' in action) > 0 THEN substr(action,position(':' in action)+1) ELSE '' END FROM community_audit
+    WHERE channel=ANY($1) AND split_part(action,':',1) IN ('remove','dismiss','pin','unpin','warn','restrict','restore','uphold','reverse','slow','channel','category','allow_role','deny_role','pakka_ban')
     ORDER BY id DESC LIMIT 100`, managed)
 			if e != nil {
 				return Snapshot{}, e
