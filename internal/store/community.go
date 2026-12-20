@@ -13,7 +13,7 @@ INSERT INTO community_channels(slug,audience,readonly) VALUES
  ('updates','{}',true),('global','{}',false),('english','{}',false),('deutsch','{}',false),
  ('español','{}',false),('français','{}',false),('italiano','{}',false),
  ('português','{}',false),('日本語','{}',false),('한국어','{}',false),
- ('polski','{}',false),('nederlands','{}',false),
+ ('polski','{}',false),('nederlands','{}',false),('русский','{}',false),
  ('mario-kart','{}',false),('splatoon','{}',false),
  ('minecraft','{}',false),('openmaker','{}',false),
  ('development','{developer,tester}',false),('staff','{moderator}',false)
@@ -78,7 +78,7 @@ INSERT INTO community_channels(slug,category,readonly) VALUES
  ('help','support',false),('ayuda','support',false),('ajuda','support',false),
  ('aide','support',false),('hilfe','support',false),('aiuto','support',false),
  ('ヘルプ','support',false),('도움말','support',false),('pomoc','support',false),
- ('hulp','support',false),('bugs','support',false),('suggestions','support',false),
+ ('hulp','support',false),('помощь','support',false),('bugs','support',false),('suggestions','support',false),
  ('ps2','platforms',false),('psp','platforms',false),('vita','platforms',false),
  ('ps3','platforms',false),('ps4','platforms',false),('xbox','platforms',false),('xbox-360','platforms',false),
  ('switch','platforms',false),('wii-u','platforms',false),('3ds','platforms',false),
