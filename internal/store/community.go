@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS community_channels (
  slug text PRIMARY KEY, audience text[] NOT NULL DEFAULT '{}',
  readonly boolean NOT NULL DEFAULT false);
 INSERT INTO community_channels(slug,audience,readonly) VALUES
- ('updates','{}',true),('english','{}',false),('deutsch','{}',false),
+ ('updates','{}',true),('global','{}',false),('english','{}',false),('deutsch','{}',false),
  ('español','{}',false),('français','{}',false),('italiano','{}',false),
  ('português','{}',false),('日本語','{}',false),('한국어','{}',false),
  ('polski','{}',false),('nederlands','{}',false),
