@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS community_posts (
  capacity integer NOT NULL DEFAULT 0 CHECK(capacity BETWEEN 0 AND 64),
  expires timestamptz, reply bigint REFERENCES community_posts ON DELETE SET NULL,
  UNIQUE(author,nonce));
+ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS as_pakka boolean NOT NULL DEFAULT false;
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS filename text NOT NULL DEFAULT '';
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS attachment bytea;
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS assess_after timestamptz;

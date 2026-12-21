@@ -30,6 +30,13 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	// Attribute moderation, blocks, limits and retries to the human actor.
+	// Project the public identity only after those checks have run.
+	for i, p := range v.Posts {
+		if p.AsPakka {
+			v.Posts[i].Author = s.pakkaAccountID()
+		}
+	}
 	jsonOut(w, 200, v)
 }
 

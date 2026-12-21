@@ -536,3 +536,49 @@ func TestChannelUnreadCountsAndReadCursor(t *testing.T) {
 		t.Fatalf("after read_all: %+v", chSw)
 	}
 }
+
+func TestPakkaChannelIdentity(t *testing.T) {
+	s, _, _ := setup(t)
+	ctx := context.Background()
+	id := "11111111-1111-1111-1111-111111111111"
+	db := s.Svc.Store
+	if _, err := db.Exec(ctx, "TRUNCATE community_members CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "INSERT INTO community_members(account) VALUES($1)", id); err != nil {
+		t.Fatal(err)
+	}
+	cmd := service.Command{Action: "send", Channel: "english", Body: "Hello", Nonce: "identity-1", AsPakka: true}
+	send := func(deny bool) {
+		v, err := s.Svc.Community(ctx, id, cmd)
+		if deny {
+			if !errors.Is(err, service.ErrCommunity) {
+				t.Fatalf("expected refusal, got %v", err)
+			}
+			return
+		}
+		if err != nil || len(v.Posts) == 0 || !v.Posts[len(v.Posts)-1].AsPakka {
+			t.Fatal(v, err)
+		}
+	}
+	send(true)
+	for i, role := range []string{"developer", "moderator", "admin"} {
+		if _, err := db.Exec(ctx, "UPDATE community_members SET roles=ARRAY[$1::text] WHERE account=$2", role, id); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Nonce = fmt.Sprintf("identity-%d", i)
+		send(false)
+		send(false)
+		cmd.AsPakka = false
+		send(true)
+		cmd.AsPakka = true
+	}
+	var n int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM community_audit WHERE action='send_as_pakka' AND actor=$1", id).Scan(&n); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE community_members SET restricted_until=now()+interval '1 hour' WHERE account=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	send(true)
+}

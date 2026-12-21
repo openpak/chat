@@ -131,3 +131,5 @@ The authenticated website may set X-Community-Enroll to member on channel list r
 ### Private welcome in Updates
 
 The first channel list that creates a new membership enables a private Pakka welcome with setup guides, rules and help. Existing memberships remain unchanged. Choosing **Got it** saves dismissal on the account across web and native clients. Visiting a guide leaves the card available. No greeting is posted to public channels or sent as a DM.
+
+Community channel sends can set `as_pakka` for current admins, developers and moderators with ordinary channel write access. The server projects the configured Pakka identity for readers. The original account remains responsible for blocking, moderation, rate limits and the audit record. Retries must keep the original sender choice. Direct messages, group messages and room creation do not support this option.

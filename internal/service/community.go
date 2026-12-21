@@ -12,6 +12,7 @@ import (
 )
 
 type Command struct {
+	AsPakka    bool `json:"as_pakka,omitempty"`
 	staffOnly  bool
 	Enroll     bool   `json:"-"` // Set only by the authenticated website proxy.
 	Filename   string `json:"filename"`
@@ -58,6 +59,7 @@ type Channel struct {
 	Muted             bool   `json:"muted"`
 }
 type Post struct {
+	AsPakka     bool       `json:"-"`
 	Filename    string     `json:"filename,omitempty"`
 	Size        int        `json:"size,omitempty"`
 	Event       string     `json:"event,omitempty"`
@@ -157,6 +159,9 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	}
 	admin := slices.Contains(v.Roles, "admin")
 	mod := !restricted && (admin || slices.Contains(v.Roles, "moderator"))
+	if c.AsPakka && (c.Action != "send" || c.Capacity != 0 || restricted || !(mod || slices.Contains(v.Roles, "developer"))) {
+		return v, ErrCommunity
+	}
 	if err = c.validateAttachment(); err != nil {
 		return v, err
 	}
@@ -578,7 +583,7 @@ func (s *Service) Community(ctx context.Context, id string, c Command) (Snapshot
 	if c.Before < 0 || len(c.Search) > 120 {
 		return v, ErrCommunity
 	}
-	rows, err = tx.Query(ctx, `SELECT filename,coalesce(octet_length(attachment),0),event,expires,author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
+	rows, err = tx.Query(ctx, `SELECT as_pakka,filename,coalesce(octet_length(attachment),0),event,expires,author=$2,pinned,(SELECT count(*) FROM community_reactions WHERE post=id),
  EXISTS(SELECT 1 FROM community_reactions WHERE post=id AND account=$2),
  CASE WHEN $3 THEN review ELSE '' END,id,author::text,body,created,coalesce(reply,0),capacity,
  (SELECT count(*) FROM community_attendees WHERE post=id),
@@ -680,20 +685,23 @@ func apply(ctx context.Context, tx pgx.Tx, id string, c Command, ch *Channel, mo
 			return ErrCommunity
 		}
 		var post int64
-		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply,event,filename,attachment)
-    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN least(now()+interval '2 hours',$8::timestamptz) END,nullif($6::bigint,0),$9,$10,$11
+		err := tx.QueryRow(ctx, `INSERT INTO community_posts(channel,author,body,nonce,capacity,expires,reply,event,filename,attachment,as_pakka)
+    SELECT $1,$2,$3,$4,$5,CASE WHEN $5::integer>0 THEN least(now()+interval '2 hours',$8::timestamptz) END,nullif($6::bigint,0),$9,$10,$11,$12
     WHERE ($6=0 OR EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND id=$6 AND NOT removed AND (expires IS NULL OR expires>now())))
     AND NOT EXISTS(SELECT 1 FROM community_posts WHERE channel=$1 AND author=$2 AND created>now()-$7::int*interval '1 second')
     AND ($10::text='' OR (SELECT count(*) FROM community_posts WHERE author=$2 AND filename<>'' AND created>now()-interval '1 day')<25)
     AND (SELECT count(*) FROM community_posts WHERE author=$2 AND created>now()-interval '1 minute')<20
-    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post, ch.Slow, c.ends, c.Event, c.Filename, c.Attachment).Scan(&post)
+    ON CONFLICT(author,nonce) DO NOTHING RETURNING id`, c.Channel, id, c.Body, c.Nonce, c.Capacity, c.Post, ch.Slow, c.ends, c.Event, c.Filename, c.Attachment, c.AsPakka).Scan(&post)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var same bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6 AND event=$7 AND filename=$8 AND attachment IS NOT DISTINCT FROM $9::bytea)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post, c.Event, c.Filename, c.Attachment).Scan(&same)
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM community_posts WHERE author=$1 AND nonce=$2 AND as_pakka=$10 AND channel=$3 AND body=$4 AND capacity=$5 AND coalesce(reply,0)=$6 AND event=$7 AND filename=$8 AND attachment IS NOT DISTINCT FROM $9::bytea)`, id, c.Nonce, c.Channel, c.Body, c.Capacity, c.Post, c.Event, c.Filename, c.Attachment, c.AsPakka).Scan(&same)
 			if err == nil && !same {
 				return ErrCommunity
 			}
 			return err
+		}
+		if err == nil && c.AsPakka {
+			_, err = tx.Exec(ctx, `INSERT INTO community_audit(actor,action,post,channel) VALUES($1,'send_as_pakka',$2,$3)`, id, post, c.Channel)
 		}
 		if err != nil || c.Capacity == 0 {
 			return err
