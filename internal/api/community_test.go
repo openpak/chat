@@ -74,6 +74,35 @@ func TestCommunity(t *testing.T) {
 	if len(dev.Scopes) != 1 || dev.Scopes[0] != "services" {
 		t.Fatal(dev.Scopes)
 	}
+	t.Run("public development", func(t *testing.T) {
+		exec("UPDATE community_channels SET audience='{}' WHERE slug='development'")
+		defer exec("UPDATE community_channels SET audience='{developer,tester}' WHERE slug='development'")
+		check := func(id string, want bool) {
+			t.Helper()
+			view := call(id, service.Command{Channel: "development"}, false)
+			found := false
+			for _, ch := range view.Channels {
+				if ch.Name == "logs" {
+					if !ch.Activity || !ch.Private || ch.History || ch.Write || ch.Manage {
+						t.Fatal(ch)
+					}
+					found = true
+				}
+			}
+			if found != want {
+				t.Fatalf("shortcut visible=%v, want %v", found, want)
+			}
+			activity := call(id, service.Command{Action: "activity", Channel: "logs"}, !want)
+			if want && (len(activity.Scopes) != 1 || activity.Scopes[0] != "services" || len(activity.Activity) > 0) {
+				t.Fatal(activity)
+			}
+		}
+		check(a, true)
+		check(b, false)
+		exec("UPDATE community_members SET roles='{}' WHERE account=$1", a)
+		defer exec("UPDATE community_members SET roles='{developer}' WHERE account=$1", a)
+		check(a, false)
+	})
 	call(a, service.Command{Action: "send", Channel: "logs", Body: "private"}, true)
 	call(b, service.Command{Action: "mute", Channel: "english"}, false)
 	call(b, service.Command{Action: "mute", Scope: "category", Channel: "english"}, false)

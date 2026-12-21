@@ -28,3 +28,18 @@ func TestActivityScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicDevelopmentAccess(t *testing.T) {
+	for _, tc := range []struct {
+		role                      string
+		history, restricted, want bool
+	}{
+		{"developer", true, false, true}, {"developer", false, false, false}, {"developer", true, true, false},
+		{"tester", true, false, false}, {"member", true, false, false}, {"moderator", true, false, false}, {"admin", true, false, false},
+	} {
+		scopes, managed := activityAccess([]Channel{{Name: "development", History: tc.history}, {Name: "logs", History: true, Manage: true}}, []string{tc.role}, tc.restricted)
+		if len(managed) > 0 || tc.want && (len(scopes) != 1 || scopes[0] != "services") || !tc.want && len(scopes) > 0 {
+			t.Errorf("%+v: %v %v", tc, scopes, managed)
+		}
+	}
+}

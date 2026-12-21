@@ -158,10 +158,10 @@ func activityAccess(channels []Channel, roles []string, restricted bool) (scopes
 		return nil, nil
 	}
 	for _, ch := range channels {
-		if !ch.History || !ch.Private {
+		if !ch.History {
 			continue
 		}
-		if ch.Name == "logs" && ch.Manage {
+		if ch.Name == "logs" && ch.Private && ch.Manage {
 			if slices.Contains(roles, "admin") {
 				scopes = append(scopes, "admin")
 			}
